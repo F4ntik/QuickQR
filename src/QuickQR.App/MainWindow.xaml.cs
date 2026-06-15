@@ -199,6 +199,41 @@ public partial class MainWindow : Window
         }
     }
 
+    private void FieldChrome_MouseEnter(object sender, System.Windows.Input.MouseEventArgs e)
+    {
+        AnimateTaggedElement(sender, 0.78);
+    }
+
+    private void FieldChrome_MouseLeave(object sender, System.Windows.Input.MouseEventArgs e)
+    {
+        AnimateTaggedElement(sender, 0);
+    }
+
+    private void FieldToolbar_MouseEnter(object sender, System.Windows.Input.MouseEventArgs e)
+    {
+        if (sender is UIElement element)
+        {
+            AnimateOpacity(element, 1);
+        }
+    }
+
+    private void FieldToolbar_MouseLeave(object sender, System.Windows.Input.MouseEventArgs e)
+    {
+        if (sender is not FrameworkElement element)
+        {
+            return;
+        }
+
+        var parentField = element.Parent as FrameworkElement;
+        if (parentField?.IsMouseOver == true)
+        {
+            AnimateOpacity(element, 0.78);
+            return;
+        }
+
+        AnimateOpacity(element, 0);
+    }
+
     private void QrZoomBackdrop_MouseLeftButtonDown(object sender, MouseButtonEventArgs e)
     {
         _viewModel.CloseQrZoomCommand.Execute(null);
@@ -220,6 +255,14 @@ public partial class MainWindow : Window
         if (sender is FrameworkElement { Tag: WpfButton button })
         {
             AnimateOpacity(button, opacity);
+        }
+    }
+
+    private static void AnimateTaggedElement(object sender, double opacity)
+    {
+        if (sender is FrameworkElement { Tag: UIElement element })
+        {
+            AnimateOpacity(element, opacity);
         }
     }
 

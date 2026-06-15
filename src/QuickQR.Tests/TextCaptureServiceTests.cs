@@ -91,6 +91,20 @@ public sealed class TextCaptureServiceTests
     }
 
     [Fact]
+    public void CopyShortcutDispatchModesForCapture_keeps_legacy_fallback_last()
+    {
+        var modes = TextCaptureService.CopyShortcutDispatchModesForCapture;
+
+        Assert.Equal(
+            [
+                CopyShortcutDispatchMode.VirtualKey,
+                CopyShortcutDispatchMode.ScanCode,
+                CopyShortcutDispatchMode.LegacyVirtualKey
+            ],
+            modes);
+    }
+
+    [Fact]
     public void ModifierVirtualKeysForCapture_includes_ctrl_shift_alt_and_windows_keys()
     {
         var keys = TextCaptureService.ModifierVirtualKeysForCapture;

@@ -4,10 +4,10 @@
     <Authors>F4ntik</Authors>
     <Company>F4ntik</Company>
     <Copyright>Copyright (c) 2026 F4ntik</Copyright>
-    <Version>0.2.0</Version>
-    <AssemblyVersion>0.2.0.0</AssemblyVersion>
-    <FileVersion>0.2.0.0</FileVersion>
-    <InformationalVersion>0.2.0</InformationalVersion>
+    <Version>0.2.1</Version>
+    <AssemblyVersion>0.2.1.0</AssemblyVersion>
+    <FileVersion>0.2.1.0</FileVersion>
+    <InformationalVersion>0.2.1</InformationalVersion>
     <RepositoryUrl>https://github.com/F4ntik/QuickQR</RepositoryUrl>
     <RepositoryType>git</RepositoryType>
     <PackageProjectUrl>https://github.com/F4ntik/QuickQR</PackageProjectUrl>

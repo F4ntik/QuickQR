@@ -1,5 +1,8 @@
 using System.Windows;
 using System.Windows.Interop;
+using System.Diagnostics;
+using System.Runtime.InteropServices;
+using System.Threading;
 using QuickQR.App.Services;
 using QuickQR.App.ViewModels;
 using QuickQR.Core.Detection;
@@ -12,11 +15,18 @@ namespace QuickQR.App;
 
 public partial class App : System.Windows.Application
 {
+    private const string SingleInstanceMutexName = @"Local\QuickQR.SingleInstance";
+    private const string SingleInstanceWakeMessageName = "QuickQR.ShowExistingInstance";
+    private static readonly IntPtr HwndBroadcast = new(0xffff);
+
     private HotkeyService? _hotkeyService;
     private TrayService? _trayService;
     private TextCaptureService? _textCaptureService;
     private readonly StartupRegistrationService _startupRegistrationService = new();
     private readonly ThemeService _themeService = new();
+    private Mutex? _singleInstanceMutex;
+    private int _singleInstanceWakeMessage;
+    private HwndSource? _mainWindowSource;
 
     public AppSettings Settings { get; private set; } = new();
     public SettingsRepository SettingsRepository { get; private set; } = null!;
@@ -25,6 +35,13 @@ public partial class App : System.Windows.Application
 
     protected override void OnStartup(StartupEventArgs e)
     {
+        if (!TryAcquireSingleInstance())
+        {
+            NotifyExistingInstance();
+            Shutdown();
+            return;
+        }
+
         base.OnStartup(e);
         ShutdownMode = ShutdownMode.OnExplicitShutdown;
 
@@ -57,6 +74,10 @@ public partial class App : System.Windows.Application
         mainWindow.Show();
 
         var handle = new WindowInteropHelper(mainWindow).Handle;
+        _singleInstanceWakeMessage = RegisterWindowMessage(SingleInstanceWakeMessageName);
+        _mainWindowSource = HwndSource.FromHwnd(handle);
+        _mainWindowSource?.AddHook(WndProc);
+
         if (!_hotkeyService.Register(handle, Settings.Hotkey, out var hotkeyError))
         {
             MainViewModel.StatusMessage = hotkeyError + " Выберите другую комбинацию в настройках.";
@@ -68,8 +89,11 @@ public partial class App : System.Windows.Application
 
     protected override void OnExit(ExitEventArgs e)
     {
+        DisposeTrayIcon();
+        _mainWindowSource?.RemoveHook(WndProc);
+        _mainWindowSource = null;
         _hotkeyService?.Dispose();
-        _trayService?.Dispose();
+        ReleaseSingleInstance();
         base.OnExit(e);
     }
 
@@ -151,6 +175,12 @@ public partial class App : System.Windows.Application
         {
             MainWindow.Topmost = Settings.AlwaysOnTop;
         }
+    }
+
+    private void DisposeTrayIcon()
+    {
+        _trayService?.Dispose();
+        _trayService = null;
     }
 
     private void TryApplyStartupRegistration()
@@ -236,4 +266,100 @@ public partial class App : System.Windows.Application
 
         MainWindow.Activate();
     }
+
+    private bool TryAcquireSingleInstance()
+    {
+        _singleInstanceMutex = new Mutex(true, SingleInstanceMutexName, out var createdNew);
+        if (createdNew)
+        {
+            return true;
+        }
+
+        _singleInstanceMutex.Dispose();
+        _singleInstanceMutex = null;
+        return false;
+    }
+
+    private void ReleaseSingleInstance()
+    {
+        if (_singleInstanceMutex is null)
+        {
+            return;
+        }
+
+        try
+        {
+            _singleInstanceMutex.ReleaseMutex();
+        }
+        catch (ApplicationException)
+        {
+        }
+
+        _singleInstanceMutex.Dispose();
+        _singleInstanceMutex = null;
+    }
+
+    private void NotifyExistingInstance()
+    {
+        var message = RegisterWindowMessage(SingleInstanceWakeMessageName);
+        if (message != 0)
+        {
+            PostMessage(HwndBroadcast, message, UIntPtr.Zero, IntPtr.Zero);
+        }
+
+        TryActivateExistingProcessWindow();
+    }
+
+    private static void TryActivateExistingProcessWindow()
+    {
+        try
+        {
+            using var currentProcess = Process.GetCurrentProcess();
+            foreach (var process in Process.GetProcessesByName(currentProcess.ProcessName))
+            {
+                using (process)
+                {
+                    if (process.Id == currentProcess.Id || process.MainWindowHandle == IntPtr.Zero)
+                    {
+                        continue;
+                    }
+
+                    ShowWindow(process.MainWindowHandle, ShowWindowRestore);
+                    SetForegroundWindow(process.MainWindowHandle);
+                    return;
+                }
+            }
+        }
+        catch (InvalidOperationException)
+        {
+        }
+        catch (System.ComponentModel.Win32Exception)
+        {
+        }
+    }
+
+    private IntPtr WndProc(IntPtr hwnd, int message, IntPtr wParam, IntPtr lParam, ref bool handled)
+    {
+        if (_singleInstanceWakeMessage != 0 && message == _singleInstanceWakeMessage)
+        {
+            ShowMainWindow();
+            handled = true;
+        }
+
+        return IntPtr.Zero;
+    }
+
+    [DllImport("user32.dll", SetLastError = true)]
+    private static extern int RegisterWindowMessage(string message);
+
+    [DllImport("user32.dll", SetLastError = true)]
+    private static extern bool PostMessage(IntPtr hwnd, int message, UIntPtr wParam, IntPtr lParam);
+
+    [DllImport("user32.dll")]
+    private static extern bool SetForegroundWindow(IntPtr hwnd);
+
+    [DllImport("user32.dll")]
+    private static extern bool ShowWindow(IntPtr hwnd, int commandShow);
+
+    private const int ShowWindowRestore = 9;
 }

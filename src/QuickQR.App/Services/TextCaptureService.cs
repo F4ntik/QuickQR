@@ -526,6 +526,12 @@ public sealed class TextCaptureService
 
     private static bool TrySendShortcut(IReadOnlyList<ushort> virtualKeys, CopyShortcutDispatchMode dispatchMode)
     {
+        if (dispatchMode == CopyShortcutDispatchMode.LegacyVirtualKey)
+        {
+            SendLegacyShortcut(virtualKeys);
+            return true;
+        }
+
         var inputs = new List<INPUT>(virtualKeys.Count * 2);
         foreach (var virtualKey in virtualKeys)
         {
@@ -549,7 +555,56 @@ public sealed class TextCaptureService
 
         var inputArray = inputs.ToArray();
         var sent = SendInput((uint)inputArray.Length, inputArray, Marshal.SizeOf<INPUT>());
-        return sent == inputArray.Length;
+        if (sent == inputArray.Length)
+        {
+            return true;
+        }
+
+        if (sent > 0)
+        {
+            ReleaseShortcutKeys(virtualKeys, dispatchMode);
+            return true;
+        }
+
+        return false;
+    }
+
+    private static void SendLegacyShortcut(IReadOnlyList<ushort> virtualKeys)
+    {
+        try
+        {
+            foreach (var virtualKey in virtualKeys)
+            {
+                KeybdEvent((byte)virtualKey, 0, 0, UIntPtr.Zero);
+            }
+        }
+        finally
+        {
+            for (var index = virtualKeys.Count - 1; index >= 0; index--)
+            {
+                KeybdEvent((byte)virtualKeys[index], 0, KeyEventKeyUp, UIntPtr.Zero);
+            }
+        }
+    }
+
+    private static void ReleaseShortcutKeys(IReadOnlyList<ushort> virtualKeys, CopyShortcutDispatchMode dispatchMode)
+    {
+        var inputs = new List<INPUT>(virtualKeys.Count);
+        for (var index = virtualKeys.Count - 1; index >= 0; index--)
+        {
+            if (TryCreateKeyboardInput(virtualKeys[index], true, dispatchMode, out var input))
+            {
+                inputs.Add(input);
+            }
+        }
+
+        var inputArray = inputs.ToArray();
+        if (inputArray.Length == 0)
+        {
+            return;
+        }
+
+        SendInput((uint)inputArray.Length, inputArray, Marshal.SizeOf<INPUT>());
     }
 
     private static bool TryCreateKeyboardInput(
@@ -642,8 +697,11 @@ public sealed class TextCaptureService
     private static readonly CopyShortcutDispatchMode[] CopyShortcutDispatchModes =
     [
         CopyShortcutDispatchMode.VirtualKey,
-        CopyShortcutDispatchMode.ScanCode
+        CopyShortcutDispatchMode.ScanCode,
+        CopyShortcutDispatchMode.LegacyVirtualKey
     ];
+
+    internal static IReadOnlyList<CopyShortcutDispatchMode> CopyShortcutDispatchModesForCapture => CopyShortcutDispatchModes;
 
     private static class VirtualKey
     {
@@ -710,6 +768,9 @@ public sealed class TextCaptureService
     [DllImport("user32.dll", SetLastError = true)]
     private static extern uint SendInput(uint numberOfInputs, INPUT[] inputs, int sizeOfInputStructure);
 
+    [DllImport("user32.dll", EntryPoint = "keybd_event")]
+    private static extern void KeybdEvent(byte virtualKey, byte scanCode, uint flags, UIntPtr extraInfo);
+
     [DllImport("user32.dll")]
     private static extern uint MapVirtualKey(uint code, uint mapType);
 }
@@ -723,7 +784,8 @@ internal enum ClipboardCopyStrategy
 internal enum CopyShortcutDispatchMode
 {
     VirtualKey,
-    ScanCode
+    ScanCode,
+    LegacyVirtualKey
 }
 
 internal sealed record CopyShortcutCaptureResult(string Text, bool AnyShortcutSent);
