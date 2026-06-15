@@ -1,0 +1,841 @@
+<Window x:Class="QuickQR.App.MainWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:shell="clr-namespace:System.Windows.Shell;assembly=PresentationFramework"
+        Title="QuickQR"
+        Icon="Assets/QuickQR.ico"
+        Width="{Binding WindowWidth}"
+        Height="{Binding WindowHeight}"
+        MinWidth="{Binding WindowMinWidth}"
+        MinHeight="{Binding WindowMinHeight}"
+        WindowStyle="None"
+        ResizeMode="CanResize"
+        Background="{DynamicResource AppBackgroundBrush}"
+        FontFamily="Segoe UI"
+        FontSize="14"
+        StateChanged="Window_StateChanged">
+    <shell:WindowChrome.WindowChrome>
+        <shell:WindowChrome CaptionHeight="38"
+                            CornerRadius="0"
+                            GlassFrameThickness="0"
+                            ResizeBorderThickness="6"
+                            UseAeroCaptionButtons="False" />
+    </shell:WindowChrome.WindowChrome>
+
+    <Window.Resources>
+        <Style x:Key="CompactContentStyle" TargetType="Grid">
+            <Setter Property="Visibility" Value="Visible" />
+            <Style.Triggers>
+                <DataTrigger Binding="{Binding IsExpandedView}" Value="True">
+                    <Setter Property="Visibility" Value="Collapsed" />
+                </DataTrigger>
+            </Style.Triggers>
+        </Style>
+
+        <Style x:Key="ExpandedContentStyle" TargetType="Grid">
+            <Setter Property="Visibility" Value="Collapsed" />
+            <Style.Triggers>
+                <DataTrigger Binding="{Binding IsExpandedView}" Value="True">
+                    <Setter Property="Visibility" Value="Visible" />
+                </DataTrigger>
+            </Style.Triggers>
+        </Style>
+
+        <Style x:Key="TitleBarButton" TargetType="Button">
+            <Setter Property="Background" Value="Transparent" />
+            <Setter Property="Foreground" Value="{DynamicResource TextBrush}" />
+            <Setter Property="BorderThickness" Value="0" />
+            <Setter Property="Padding" Value="0" />
+            <Setter Property="Width" Value="38" />
+            <Setter Property="Height" Value="32" />
+            <Setter Property="Cursor" Value="Hand" />
+            <Setter Property="FontFamily" Value="Segoe MDL2 Assets" />
+            <Setter Property="FontSize" Value="12" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Border x:Name="Chrome"
+                                Background="{TemplateBinding Background}">
+                            <ContentPresenter HorizontalAlignment="Center"
+                                              VerticalAlignment="Center" />
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="Chrome" Property="Background" Value="{DynamicResource PrimarySoftBrush}" />
+                            </Trigger>
+                            <Trigger Property="IsPressed" Value="True">
+                                <Setter TargetName="Chrome" Property="Opacity" Value="0.75" />
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <Style x:Key="TitleBarCloseButton" TargetType="Button" BasedOn="{StaticResource TitleBarButton}">
+            <Style.Triggers>
+                <Trigger Property="IsMouseOver" Value="True">
+                    <Setter Property="Background" Value="{DynamicResource DangerBrush}" />
+                    <Setter Property="Foreground" Value="White" />
+                </Trigger>
+            </Style.Triggers>
+        </Style>
+
+        <Style x:Key="HeaderMiniButton" TargetType="Button" BasedOn="{StaticResource QuietButton}">
+            <Setter Property="MinHeight" Value="30" />
+            <Setter Property="Padding" Value="10,5" />
+            <Setter Property="FontSize" Value="13" />
+        </Style>
+
+        <Style x:Key="HeaderIconButton" TargetType="Button" BasedOn="{StaticResource QuietButton}">
+            <Setter Property="Width" Value="34" />
+            <Setter Property="MinHeight" Value="30" />
+            <Setter Property="Padding" Value="0" />
+            <Setter Property="FontFamily" Value="Segoe MDL2 Assets" />
+            <Setter Property="FontSize" Value="13" />
+        </Style>
+
+        <Style x:Key="ShowWhenQrReady" TargetType="FrameworkElement">
+            <Setter Property="Visibility" Value="Visible" />
+            <Style.Triggers>
+                <DataTrigger Binding="{Binding QrImage}" Value="{x:Null}">
+                    <Setter Property="Visibility" Value="Collapsed" />
+                </DataTrigger>
+            </Style.Triggers>
+        </Style>
+
+        <Style x:Key="ShowWhenQrEmpty" TargetType="FrameworkElement">
+            <Setter Property="Visibility" Value="Collapsed" />
+            <Style.Triggers>
+                <DataTrigger Binding="{Binding QrImage}" Value="{x:Null}">
+                    <Setter Property="Visibility" Value="Visible" />
+                </DataTrigger>
+            </Style.Triggers>
+        </Style>
+
+        <Style x:Key="QrOverlayIconButton" TargetType="Button" BasedOn="{StaticResource QuietButton}">
+            <Setter Property="Width" Value="36" />
+            <Setter Property="Height" Value="36" />
+            <Setter Property="MinHeight" Value="36" />
+            <Setter Property="Padding" Value="0" />
+            <Setter Property="FontFamily" Value="Segoe MDL2 Assets" />
+            <Setter Property="FontSize" Value="15" />
+            <Setter Property="Background" Value="{DynamicResource PrimarySoftBrush}" />
+            <Setter Property="BorderBrush" Value="#9EBDF4" />
+            <Setter Property="Foreground" Value="{DynamicResource PrimaryBrush}" />
+            <Setter Property="Opacity" Value="0" />
+            <Setter Property="Visibility" Value="Visible" />
+            <Style.Triggers>
+                <DataTrigger Binding="{Binding QrImage}" Value="{x:Null}">
+                    <Setter Property="Visibility" Value="Collapsed" />
+                </DataTrigger>
+            </Style.Triggers>
+        </Style>
+
+        <Style x:Key="PayloadIconButton" TargetType="Button" BasedOn="{StaticResource QuietButton}">
+            <Setter Property="Width" Value="30" />
+            <Setter Property="Height" Value="30" />
+            <Setter Property="MinHeight" Value="30" />
+            <Setter Property="Padding" Value="0" />
+            <Setter Property="FontFamily" Value="Segoe MDL2 Assets" />
+            <Setter Property="FontSize" Value="13" />
+            <Setter Property="Background" Value="Transparent" />
+            <Setter Property="BorderThickness" Value="0" />
+            <Setter Property="Foreground" Value="{DynamicResource PrimaryBrush}" />
+        </Style>
+
+        <DropShadowEffect x:Key="FloatingToolbarShadow"
+                          BlurRadius="16"
+                          Direction="270"
+                          Opacity="0.14"
+                          ShadowDepth="4"
+                          Color="#0F172A" />
+
+        <Style x:Key="TypeBadgeButton" TargetType="Button" BasedOn="{StaticResource QuietButton}">
+            <Setter Property="MinHeight" Value="32" />
+            <Setter Property="Padding" Value="10,5" />
+            <Setter Property="FontWeight" Value="SemiBold" />
+        </Style>
+    </Window.Resources>
+
+    <Border Background="{DynamicResource AppBackgroundBrush}">
+        <Grid>
+            <Grid.RowDefinitions>
+                <RowDefinition Height="38" />
+                <RowDefinition Height="*" />
+            </Grid.RowDefinitions>
+
+            <Border Grid.Row="0"
+                    Background="{DynamicResource CardBackgroundBrush}"
+                    BorderBrush="{DynamicResource BorderBrushSoft}"
+                    BorderThickness="0,0,0,1"
+                    MouseLeftButtonDown="TitleBar_MouseLeftButtonDown">
+                <DockPanel LastChildFill="False">
+                    <StackPanel Orientation="Horizontal"
+                                DockPanel.Dock="Left"
+                                VerticalAlignment="Center"
+                                Margin="12,0,10,0">
+                        <Border Width="26"
+                                Height="26"
+                                Background="{DynamicResource PrimaryBrush}"
+                                CornerRadius="6"
+                                Margin="0,0,8,0">
+                            <TextBlock Text="QR"
+                                       Foreground="White"
+                                       FontSize="11"
+                                       FontWeight="SemiBold"
+                                       HorizontalAlignment="Center"
+                                       VerticalAlignment="Center" />
+                        </Border>
+                        <StackPanel VerticalAlignment="Center">
+                            <TextBlock Text="QuickQR"
+                                       FontSize="14"
+                                       FontWeight="SemiBold"
+                                       Foreground="{DynamicResource TextBrush}" />
+                            <TextBlock Text="{Binding StatusMessage}"
+                                       Style="{StaticResource CaptionText}"
+                                       FontSize="11"
+                                       MaxWidth="430"
+                                       TextTrimming="CharacterEllipsis" />
+                        </StackPanel>
+                    </StackPanel>
+
+                    <StackPanel Orientation="Horizontal"
+                                DockPanel.Dock="Right"
+                                VerticalAlignment="Center"
+                                shell:WindowChrome.IsHitTestVisibleInChrome="True">
+                        <Button Style="{StaticResource HeaderIconButton}"
+                                Click="SettingsButton_Click"
+                                ToolTip="Настройки"
+                                Content="&#xE713;"
+                                Margin="0,0,4,0" />
+                        <Button Style="{StaticResource HeaderIconButton}"
+                                Command="{Binding ToggleViewModeCommand}"
+                                ToolTip="Переключить вид"
+                                Content="{Binding ViewModeButtonGlyph}"
+                                Margin="0,0,8,0" />
+                        <Button Style="{StaticResource TitleBarButton}"
+                                Content="&#xE921;"
+                                Click="MinimizeButton_Click"
+                                ToolTip="Свернуть" />
+                        <Button Style="{StaticResource TitleBarButton}"
+                                Click="MaximizeButton_Click"
+                                ToolTip="Развернуть">
+                            <TextBlock x:Name="MaximizeGlyph" Text="&#xE922;" />
+                        </Button>
+                        <Button Style="{StaticResource TitleBarCloseButton}"
+                                Content="&#xE8BB;"
+                                Click="CloseButton_Click"
+                                ToolTip="Закрыть" />
+                    </StackPanel>
+                </DockPanel>
+            </Border>
+
+            <Grid Grid.Row="1"
+                  Margin="16"
+                  Style="{StaticResource CompactContentStyle}">
+                <Border Style="{StaticResource PanelCard}"
+                        MaxWidth="448"
+                        HorizontalAlignment="Stretch"
+                        VerticalAlignment="Stretch">
+                    <Grid>
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="*" />
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="Auto" />
+                        </Grid.RowDefinitions>
+
+                        <StackPanel Grid.Row="0" Margin="0,0,0,16">
+                            <TextBlock Text="QR-код" Style="{StaticResource SectionTitle}" FontSize="20" />
+                            <TextBlock Text="Быстрое окно: QR, payload и основные действия."
+                                       Style="{StaticResource CaptionText}"
+                                       Margin="0,4,0,0" />
+                        </StackPanel>
+
+                        <Border Grid.Row="1"
+                                Background="#FFFFFF"
+                                BorderBrush="{DynamicResource BorderBrushSoft}"
+                                BorderThickness="1"
+                                CornerRadius="8"
+                                Padding="14"
+                                HorizontalAlignment="Center"
+                                VerticalAlignment="Center"
+                                Effect="{StaticResource CardShadow}">
+                            <Grid Width="220"
+                                  Height="220"
+                                  ClipToBounds="False"
+                                  Tag="{Binding ElementName=CompactQrZoomButton}"
+                                  MouseEnter="QrPreview_MouseEnter"
+                                  MouseLeave="QrPreview_MouseLeave">
+                                <Viewbox Stretch="Uniform"
+                                         StretchDirection="DownOnly"
+                                         Style="{StaticResource ShowWhenQrReady}">
+                                    <Image Source="{Binding QrImage}"
+                                           Width="220"
+                                           Height="220"
+                                           Stretch="Uniform"
+                                           SnapsToDevicePixels="True"
+                                           RenderOptions.BitmapScalingMode="NearestNeighbor" />
+                                </Viewbox>
+                                <StackPanel Style="{StaticResource ShowWhenQrEmpty}"
+                                            HorizontalAlignment="Center"
+                                            VerticalAlignment="Center"
+                                            Width="188">
+                                    <Border Width="48"
+                                            Height="48"
+                                            Background="{DynamicResource PrimarySoftBrush}"
+                                            BorderBrush="#CFE0FC"
+                                            BorderThickness="1"
+                                            CornerRadius="8"
+                                            HorizontalAlignment="Center"
+                                            Margin="0,0,0,14">
+                                        <TextBlock Text="QR"
+                                                   FontFamily="Segoe UI"
+                                                   Foreground="{DynamicResource PrimaryBrush}"
+                                                   FontSize="15"
+                                                   FontWeight="SemiBold"
+                                                   HorizontalAlignment="Center"
+                                                   VerticalAlignment="Center" />
+                                    </Border>
+                                    <TextBlock Text="QR появится здесь"
+                                               Foreground="#0F172A"
+                                               FontWeight="SemiBold"
+                                               FontSize="16"
+                                               TextAlignment="Center"
+                                               Margin="0,0,0,6" />
+                                    <TextBlock Text="Нажмите Ctrl+Shift+Q или откройте расширенный режим."
+                                               Style="{StaticResource CaptionText}"
+                                               FontSize="12"
+                                               TextAlignment="Center" />
+                                </StackPanel>
+                                <Button x:Name="CompactQrZoomButton"
+                                        Style="{StaticResource QrOverlayIconButton}"
+                                        Command="{Binding OpenQrZoomCommand}"
+                                        Content="&#xE740;"
+                                        ToolTip="Увеличить QR"
+                                        HorizontalAlignment="Right"
+                                        VerticalAlignment="Top"
+                                        Margin="0,6,6,0"
+                                        MouseEnter="QrZoomButton_MouseEnter"
+                                        MouseLeave="QrZoomButton_MouseLeave" />
+                            </Grid>
+                        </Border>
+
+                        <StackPanel Grid.Row="2" Margin="0,18,0,0">
+                            <Button Style="{StaticResource PrimaryButton}"
+                                    Command="{Binding CopyPngCommand}"
+                                    HorizontalAlignment="Stretch"
+                                    Margin="0,0,0,8">
+                                <StackPanel Orientation="Horizontal" HorizontalAlignment="Center">
+                                    <TextBlock Text="&#xE8C8;" Style="{StaticResource IconGlyph}" />
+                                    <TextBlock Text="Копировать PNG" />
+                                </StackPanel>
+                            </Button>
+                            <UniformGrid Columns="3">
+                                <Button Style="{StaticResource SecondaryButton}"
+                                        Command="{Binding SavePngCommand}"
+                                        Margin="0,0,4,0">
+                                    <StackPanel Orientation="Horizontal" HorizontalAlignment="Center">
+                                        <TextBlock Text="&#xE896;" Style="{StaticResource IconGlyph}" />
+                                        <TextBlock Text="PNG" />
+                                    </StackPanel>
+                                </Button>
+                                <Button Style="{StaticResource SecondaryButton}"
+                                        Command="{Binding SaveSvgCommand}"
+                                        Margin="4,0,4,0">
+                                    <StackPanel Orientation="Horizontal" HorizontalAlignment="Center">
+                                        <TextBlock Text="&#xE74E;" Style="{StaticResource IconGlyph}" />
+                                        <TextBlock Text="SVG" />
+                                    </StackPanel>
+                                </Button>
+                                <Button Style="{StaticResource QuietButton}"
+                                        Click="CloseButton_Click"
+                                        Margin="4,0,0,0">
+                                    <StackPanel Orientation="Horizontal" HorizontalAlignment="Center">
+                                        <TextBlock Text="&#xE711;" Style="{StaticResource IconGlyph}" />
+                                        <TextBlock Text="Закрыть" />
+                                    </StackPanel>
+                                </Button>
+                            </UniformGrid>
+                        </StackPanel>
+
+                        <Grid Grid.Row="3" Margin="0,18,0,0">
+                            <Grid.RowDefinitions>
+                                <RowDefinition Height="Auto" />
+                                <RowDefinition Height="Auto" />
+                            </Grid.RowDefinitions>
+                            <TextBlock Grid.Row="0" Text="QR payload:" Style="{StaticResource InputLabel}" />
+                             <Grid Grid.Row="1">
+                                 <TextBox MinHeight="104"
+                                          MaxHeight="128"
+                                          AcceptsReturn="True"
+                                          Padding="10,8,16,42"
+                                          IsReadOnly="{Binding CompactPayloadTextBoxReadOnly}"
+                                          Text="{Binding PayloadDraft, UpdateSourceTrigger=PropertyChanged}" />
+                                 <Border Panel.ZIndex="1"
+                                         HorizontalAlignment="Right"
+                                         VerticalAlignment="Bottom"
+                                         Margin="0,0,10,10"
+                                         Padding="2"
+                                         Background="{DynamicResource CardBackgroundBrush}"
+                                         BorderBrush="{DynamicResource BorderBrushSoft}"
+                                         BorderThickness="1"
+                                         CornerRadius="8"
+                                         Effect="{StaticResource FloatingToolbarShadow}">
+                                     <StackPanel Orientation="Horizontal">
+                                         <Button Style="{StaticResource PayloadIconButton}"
+                                                 Command="{Binding CopyPayloadCommand}"
+                                                 ToolTip="Копировать payload"
+                                                 Content="&#xE8C8;"
+                                                 Margin="0,0,2,0" />
+                                         <Button Style="{StaticResource PayloadIconButton}"
+                                                 Command="{Binding ToggleCompactPayloadEditCommand}"
+                                                 ToolTip="Редактировать или применить payload"
+                                                 Content="{Binding CompactPayloadEditGlyph}" />
+                                     </StackPanel>
+                                 </Border>
+                             </Grid>
+                         </Grid>
+
+                        <Grid Grid.Row="4" Margin="0,14,0,0">
+                            <Grid.RowDefinitions>
+                                <RowDefinition Height="Auto" />
+                                <RowDefinition Height="Auto" />
+                            </Grid.RowDefinitions>
+                            <TextBlock Grid.Row="0"
+                                       Text="{Binding Readability, StringFormat=Читаемость QR: {0}}"
+                                       Style="{StaticResource ShowWhenQrReady}"
+                                       Foreground="#0F766E"
+                                       FontWeight="SemiBold"
+                                       TextTrimming="CharacterEllipsis" />
+                            <TextBlock Grid.Row="0"
+                                       Text="Ожидание текста"
+                                       Style="{StaticResource ShowWhenQrEmpty}"
+                                       Foreground="{DynamicResource MutedTextBrush}"
+                                       FontWeight="SemiBold" />
+                            <Button x:Name="CompactTypeBadgeButton"
+                                    Grid.Row="1"
+                                    Style="{StaticResource TypeBadgeButton}"
+                                    Click="TypeBadgeButton_Click"
+                                    HorizontalAlignment="Right"
+                                    Margin="0,8,0,0">
+                                <Button.ContextMenu>
+                                    <ContextMenu ItemsSource="{Binding TypeOptions}">
+                                        <ContextMenu.ItemContainerStyle>
+                                            <Style TargetType="MenuItem">
+                                                <Setter Property="Header" Value="{Binding DisplayName}" />
+                                                <Setter Property="Command"
+                                                        Value="{Binding PlacementTarget.DataContext.SetSelectedTypeCommand, RelativeSource={RelativeSource AncestorType=ContextMenu}}" />
+                                                <Setter Property="CommandParameter" Value="{Binding}" />
+                                            </Style>
+                                        </ContextMenu.ItemContainerStyle>
+                                    </ContextMenu>
+                                </Button.ContextMenu>
+                                <StackPanel Orientation="Horizontal">
+                                    <TextBlock Text="&#xE8A5;" Style="{StaticResource IconGlyph}" />
+                                    <TextBlock Text="{Binding SelectedTypeOption.DisplayName, StringFormat=Тип: {0}}" />
+                                </StackPanel>
+                            </Button>
+                        </Grid>
+                    </Grid>
+                </Border>
+            </Grid>
+
+            <Grid Grid.Row="1"
+                  Margin="22"
+                  Style="{StaticResource ExpandedContentStyle}">
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="*" />
+                    <RowDefinition Height="Auto" />
+                </Grid.RowDefinitions>
+
+                <Grid Grid.Row="0">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="0.95*" MinWidth="360" />
+                        <ColumnDefinition Width="18" />
+                        <ColumnDefinition Width="1.15*" MinWidth="430" />
+                    </Grid.ColumnDefinitions>
+
+                    <Border Grid.Column="0" Style="{StaticResource PanelCard}">
+                        <Grid>
+                            <Grid.RowDefinitions>
+                                <RowDefinition Height="Auto" />
+                                <RowDefinition Height="*" />
+                                <RowDefinition Height="Auto" />
+                                <RowDefinition Height="Auto" />
+                                <RowDefinition Height="Auto" />
+                                <RowDefinition Height="Auto" />
+                                <RowDefinition Height="Auto" />
+                            </Grid.RowDefinitions>
+
+                            <StackPanel Grid.Row="0" Margin="0,0,0,14">
+                                <TextBlock Text="1  Исходный текст" Style="{StaticResource SectionTitle}" />
+                                <TextBlock Text="Вставьте текст вручную или используйте Ctrl+Shift+Q в любом приложении."
+                                           Style="{StaticResource CaptionText}"
+                                           Margin="0,4,0,0" />
+                            </StackPanel>
+
+                            <TextBox x:Name="SourceTextBox"
+                                     Grid.Row="1"
+                                     MinHeight="250"
+                                     AcceptsReturn="True"
+                                     AcceptsTab="True"
+                                     Text="{Binding SourceText, UpdateSourceTrigger=PropertyChanged}" />
+
+                            <Button Grid.Row="2"
+                                    Style="{StaticResource QuietButton}"
+                                    Command="{Binding CopySourceCommand}"
+                                    HorizontalAlignment="Left"
+                                    Margin="0,10,0,18">
+                                <StackPanel Orientation="Horizontal">
+                                    <TextBlock Text="&#xE8C8;" Style="{StaticResource IconGlyph}" />
+                                    <TextBlock Text="Копировать исходный текст" />
+                                </StackPanel>
+                            </Button>
+
+                            <StackPanel Grid.Row="3" Margin="0,0,0,12">
+                                <TextBlock Text="Определенный тип:" Style="{StaticResource InputLabel}" />
+                                <ComboBox ItemsSource="{Binding TypeOptions}"
+                                          SelectedItem="{Binding SelectedTypeOption}"
+                                          DisplayMemberPath="DisplayName"
+                                          HorizontalAlignment="Stretch"
+                                          Margin="0,0,0,10" />
+                                <WrapPanel>
+                                    <Border Background="{DynamicResource SuccessSoftBrush}"
+                                            BorderBrush="#BFEBCB"
+                                            BorderThickness="1"
+                                            CornerRadius="7"
+                                            Padding="11,7"
+                                            Margin="0,0,8,0">
+                                        <TextBlock Text="{Binding TypeBadge}"
+                                                   Foreground="{DynamicResource SuccessBrush}"
+                                                   FontWeight="SemiBold" />
+                                    </Border>
+                                    <Button Style="{StaticResource SecondaryButton}"
+                                            Content="Вернуть авто"
+                                            Command="{Binding ReturnAutoCommand}" />
+                                </WrapPanel>
+                            </StackPanel>
+
+                            <Grid Grid.Row="4" Margin="0,0,0,12">
+                                <Grid.RowDefinitions>
+                                    <RowDefinition Height="Auto" />
+                                    <RowDefinition Height="Auto" />
+                                </Grid.RowDefinitions>
+                                <TextBlock Grid.Row="0" Text="QR payload:" Style="{StaticResource InputLabel}" />
+                                <Grid Grid.Row="1">
+                                    <TextBox MinHeight="104"
+                                             MaxHeight="128"
+                                             AcceptsReturn="True"
+                                             Padding="10,8,16,42"
+                                             IsReadOnly="{Binding CompactPayloadTextBoxReadOnly}"
+                                             Text="{Binding PayloadDraft, UpdateSourceTrigger=PropertyChanged}" />
+                                    <Border Panel.ZIndex="1"
+                                            HorizontalAlignment="Right"
+                                            VerticalAlignment="Bottom"
+                                            Margin="0,0,10,10"
+                                            Padding="2"
+                                            Background="{DynamicResource CardBackgroundBrush}"
+                                            BorderBrush="{DynamicResource BorderBrushSoft}"
+                                            BorderThickness="1"
+                                            CornerRadius="8"
+                                            Effect="{StaticResource FloatingToolbarShadow}">
+                                        <StackPanel Orientation="Horizontal">
+                                            <Button Style="{StaticResource PayloadIconButton}"
+                                                    Command="{Binding CopyPayloadCommand}"
+                                                    ToolTip="Копировать payload"
+                                                    Content="&#xE8C8;"
+                                                    Margin="0,0,2,0" />
+                                            <Button Style="{StaticResource PayloadIconButton}"
+                                                    Command="{Binding ToggleCompactPayloadEditCommand}"
+                                                    ToolTip="Редактировать или применить payload"
+                                                    Content="{Binding CompactPayloadEditGlyph}" />
+                                        </StackPanel>
+                                    </Border>
+                                </Grid>
+                            </Grid>
+
+                            <TextBlock Grid.Row="5"
+                                       Text="{Binding DetectionReason}"
+                                       Style="{StaticResource CaptionText}"
+                                       Margin="0,0,0,12" />
+
+                            <StackPanel Grid.Row="6"
+                                         Orientation="Horizontal"
+                                         HorizontalAlignment="Left"
+                                         VerticalAlignment="Center">
+                                <TextBlock Text="&#xE73E;"
+                                           FontFamily="Segoe MDL2 Assets"
+                                           Foreground="{DynamicResource SuccessBrush}"
+                                           FontSize="13"
+                                           Style="{StaticResource ShowWhenQrReady}"
+                                           Margin="0,1,6,0" />
+                                <TextBlock Text="{Binding Readability, StringFormat=Читаемость QR: {0}}"
+                                           Style="{StaticResource ShowWhenQrReady}"
+                                           Foreground="#0F766E"
+                                           FontWeight="SemiBold" />
+                                <TextBlock Text="Ожидание текста"
+                                           Style="{StaticResource ShowWhenQrEmpty}"
+                                           Foreground="{DynamicResource MutedTextBrush}"
+                                           FontWeight="SemiBold" />
+                            </StackPanel>
+                        </Grid>
+                    </Border>
+
+                    <Border Grid.Column="2" Style="{StaticResource PanelCard}">
+                        <Grid>
+                            <Grid.RowDefinitions>
+                                <RowDefinition Height="Auto" />
+                                <RowDefinition Height="Auto" />
+                                <RowDefinition Height="Auto" />
+                                <RowDefinition Height="*" MinHeight="120" />
+                            </Grid.RowDefinitions>
+
+                            <StackPanel Grid.Row="0" Margin="0,0,0,16">
+                                <TextBlock Text="2  QR-код" Style="{StaticResource SectionTitle}" />
+                                <TextBlock Text="Предпросмотр обновляется сразу после изменения текста."
+                                           Style="{StaticResource CaptionText}"
+                                           Margin="0,4,0,0" />
+                            </StackPanel>
+
+                            <Border Grid.Row="1"
+                                    Background="#FFFFFF"
+                                    BorderBrush="{DynamicResource BorderBrushSoft}"
+                                    BorderThickness="1"
+                                    CornerRadius="8"
+                                    Padding="16"
+                                    HorizontalAlignment="Center"
+                                    VerticalAlignment="Center"
+                                    Effect="{StaticResource CardShadow}">
+                                <Grid Width="260"
+                                      Height="260"
+                                      ClipToBounds="False"
+                                      Tag="{Binding ElementName=ExpandedQrZoomButton}"
+                                      MouseEnter="QrPreview_MouseEnter"
+                                      MouseLeave="QrPreview_MouseLeave">
+                                    <Viewbox Stretch="Uniform"
+                                             StretchDirection="DownOnly"
+                                             Style="{StaticResource ShowWhenQrReady}">
+                                        <Image Source="{Binding QrImage}"
+                                               Width="260"
+                                               Height="260"
+                                               Stretch="Uniform"
+                                               SnapsToDevicePixels="True"
+                                               RenderOptions.BitmapScalingMode="NearestNeighbor" />
+                                    </Viewbox>
+                                    <StackPanel Style="{StaticResource ShowWhenQrEmpty}"
+                                                HorizontalAlignment="Center"
+                                                VerticalAlignment="Center"
+                                                Width="210">
+                                        <Border Width="44"
+                                                Height="44"
+                                                Background="{DynamicResource PrimarySoftBrush}"
+                                                BorderBrush="#CFE0FC"
+                                                BorderThickness="1"
+                                                CornerRadius="8"
+                                                HorizontalAlignment="Center"
+                                                Margin="0,0,0,12">
+                                            <TextBlock Text="QR"
+                                                       FontFamily="Segoe UI"
+                                                       Foreground="{DynamicResource PrimaryBrush}"
+                                                       FontSize="14"
+                                                       FontWeight="SemiBold"
+                                                       HorizontalAlignment="Center"
+                                                       VerticalAlignment="Center" />
+                                        </Border>
+                                    <TextBlock Text="Нет payload"
+                                                   Foreground="#0F172A"
+                                                   FontWeight="SemiBold"
+                                                   FontSize="15"
+                                                   TextAlignment="Center"
+                                                   Margin="0,0,0,6" />
+                                        <TextBlock Text="Введите текст слева."
+                                                   Style="{StaticResource CaptionText}"
+                                                   TextAlignment="Center" />
+                                    </StackPanel>
+                                    <Button x:Name="ExpandedQrZoomButton"
+                                            Style="{StaticResource QrOverlayIconButton}"
+                                            Command="{Binding OpenQrZoomCommand}"
+                                            Content="&#xE740;"
+                                            ToolTip="Увеличить QR"
+                                            HorizontalAlignment="Right"
+                                            VerticalAlignment="Top"
+                                            Margin="0,6,6,0"
+                                            MouseEnter="QrZoomButton_MouseEnter"
+                                            MouseLeave="QrZoomButton_MouseLeave" />
+                                </Grid>
+                            </Border>
+
+                            <StackPanel Grid.Row="2" Margin="0,18,0,0">
+                                <Button Style="{StaticResource PrimaryButton}"
+                                        Command="{Binding CopyPngCommand}"
+                                        HorizontalAlignment="Stretch"
+                                        Margin="0,0,0,8">
+                                    <StackPanel Orientation="Horizontal" HorizontalAlignment="Center">
+                                        <TextBlock Text="&#xE8C8;" Style="{StaticResource IconGlyph}" />
+                                        <TextBlock Text="Копировать PNG" />
+                                    </StackPanel>
+                                </Button>
+                                <UniformGrid Columns="2">
+                                    <Button Style="{StaticResource SecondaryButton}"
+                                            Command="{Binding SavePngCommand}"
+                                            Margin="0,0,4,8">
+                                        <StackPanel Orientation="Horizontal" HorizontalAlignment="Center">
+                                            <TextBlock Text="&#xE896;" Style="{StaticResource IconGlyph}" />
+                                            <TextBlock Text="PNG" />
+                                        </StackPanel>
+                                    </Button>
+                                    <Button Style="{StaticResource SecondaryButton}"
+                                            Command="{Binding SaveSvgCommand}"
+                                            Margin="4,0,0,8">
+                                        <StackPanel Orientation="Horizontal" HorizontalAlignment="Center">
+                                            <TextBlock Text="&#xE74E;" Style="{StaticResource IconGlyph}" />
+                                            <TextBlock Text="SVG" />
+                                        </StackPanel>
+                                    </Button>
+                                    <Button Style="{StaticResource QuietButton}"
+                                            IsEnabled="False"
+                                            ToolTip="Печать отложена после MVP"
+                                            Margin="0,0,4,0">
+                                        <StackPanel Orientation="Horizontal" HorizontalAlignment="Center">
+                                            <TextBlock Text="&#xE749;" Style="{StaticResource IconGlyph}" />
+                                            <TextBlock Text="Печать" />
+                                        </StackPanel>
+                                    </Button>
+                                    <Button Style="{StaticResource QuietButton}"
+                                            Click="CloseButton_Click"
+                                            Margin="4,0,0,0">
+                                        <StackPanel Orientation="Horizontal" HorizontalAlignment="Center">
+                                            <TextBlock Text="&#xE711;" Style="{StaticResource IconGlyph}" />
+                                            <TextBlock Text="Закрыть" />
+                                        </StackPanel>
+                                    </Button>
+                                </UniformGrid>
+                            </StackPanel>
+
+                            <Border Grid.Row="3"
+                                    Background="{DynamicResource PrimarySubtleBrush}"
+                                    BorderBrush="{DynamicResource BorderBrushSoft}"
+                                    BorderThickness="1"
+                                    CornerRadius="8"
+                                    Padding="12"
+                                    Margin="0,16,0,0"
+                                    VerticalAlignment="Top">
+                                <Grid>
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <StackPanel Grid.Column="0" Margin="0,0,12,0">
+                                        <TextBlock Text="Payload" Style="{StaticResource InputLabel}" />
+                                        <TextBlock Text="{Binding Payload}"
+                                                   Style="{StaticResource CaptionText}"
+                                                   FontFamily="Consolas"
+                                                   TextWrapping="NoWrap"
+                                                   TextTrimming="CharacterEllipsis" />
+                                        <TextBlock Text="Редактирование находится слева; здесь только итоговое содержимое QR."
+                                                   Style="{StaticResource CaptionText}"
+                                                   Margin="0,6,0,0" />
+                                    </StackPanel>
+                                    <Button Grid.Column="1"
+                                            Style="{StaticResource PayloadIconButton}"
+                                            Command="{Binding CopyPayloadCommand}"
+                                            ToolTip="Копировать payload"
+                                            Content="&#xE8C8;"
+                                            VerticalAlignment="Top" />
+                                </Grid>
+                            </Border>
+                        </Grid>
+                    </Border>
+                </Grid>
+
+                <DockPanel Grid.Row="1" Margin="0,18,0,0">
+                    <StackPanel Orientation="Horizontal" DockPanel.Dock="Left">
+                        <Button Style="{StaticResource QuietButton}"
+                                Click="HistoryButton_Click"
+                                Margin="0,0,8,0">
+                            <StackPanel Orientation="Horizontal">
+                                <TextBlock Text="&#xE81C;" Style="{StaticResource IconGlyph}" />
+                                <TextBlock Text="История" />
+                            </StackPanel>
+                        </Button>
+                        <Button Style="{StaticResource QuietButton}"
+                                Click="TemplatesButton_Click"
+                                Margin="0,0,8,0">
+                            <StackPanel Orientation="Horizontal">
+                                <TextBlock Text="&#xE8A5;" Style="{StaticResource IconGlyph}" />
+                                <TextBlock Text="Шаблоны" />
+                            </StackPanel>
+                        </Button>
+                    </StackPanel>
+
+                    <Border DockPanel.Dock="Right"
+                            Background="{DynamicResource PrimarySubtleBrush}"
+                            BorderBrush="{DynamicResource BorderBrushSoft}"
+                            BorderThickness="1"
+                            CornerRadius="8"
+                            Padding="12,8"
+                            HorizontalAlignment="Right">
+                        <StackPanel Orientation="Horizontal">
+                            <TextBlock Text="&#xE946;"
+                                       FontFamily="Segoe MDL2 Assets"
+                                       Foreground="{DynamicResource PrimaryBrush}"
+                                       Margin="0,1,8,0" />
+                            <TextBlock Text="Выделил текст -> Ctrl+Shift+Q -> получил QR"
+                                       Foreground="{DynamicResource MutedTextBrush}" />
+                        </StackPanel>
+                    </Border>
+                </DockPanel>
+            </Grid>
+
+            <Grid x:Name="QrZoomHost"
+                  Grid.RowSpan="2"
+                  Panel.ZIndex="20"
+                  Background="#990F172A"
+                  Margin="20"
+                  Visibility="{Binding IsQrZoomOpen, Converter={StaticResource BooleanToVisibilityConverter}}"
+                  MouseLeftButtonDown="QrZoomBackdrop_MouseLeftButtonDown">
+                <Border Background="{DynamicResource CardBackgroundBrush}"
+                        BorderBrush="{DynamicResource BorderBrushStrong}"
+                        BorderThickness="1"
+                        CornerRadius="8"
+                        Padding="18"
+                        MaxWidth="{Binding ActualWidth, ElementName=QrZoomHost}"
+                        MaxHeight="{Binding ActualHeight, ElementName=QrZoomHost}"
+                        HorizontalAlignment="Center"
+                        VerticalAlignment="Center"
+                        Effect="{StaticResource CardShadow}"
+                        MouseLeftButtonDown="QrZoomDialog_MouseLeftButtonDown">
+                    <Grid>
+                        <Border Background="#FFFFFF"
+                                BorderBrush="{DynamicResource BorderBrushSoft}"
+                                BorderThickness="1"
+                                CornerRadius="8"
+                                Padding="18">
+                            <Viewbox Stretch="Uniform"
+                                     StretchDirection="DownOnly">
+                                <Image Source="{Binding QrImage}"
+                                       Width="{Binding QrZoomSize}"
+                                       Height="{Binding QrZoomSize}"
+                                       Stretch="Uniform"
+                                       SnapsToDevicePixels="True"
+                                       RenderOptions.BitmapScalingMode="NearestNeighbor"
+                                       MouseLeftButtonDown="QrZoomImage_MouseLeftButtonDown" />
+                            </Viewbox>
+                        </Border>
+                        <Button Style="{StaticResource QrOverlayIconButton}"
+                                Command="{Binding CloseQrZoomCommand}"
+                                Content="&#xE8BB;"
+                                ToolTip="Закрыть"
+                                Opacity="1"
+                                HorizontalAlignment="Right"
+                                VerticalAlignment="Top"
+                                Margin="0,8,8,0" />
+                    </Grid>
+                </Border>
+            </Grid>
+        </Grid>
+    </Border>
+</Window>

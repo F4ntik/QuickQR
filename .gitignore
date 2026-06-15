@@ -1,0 +1,36 @@
+# Build outputs
+bin/
+obj/
+TestResults/
+*.user
+*.suo
+*.userosscache
+*.sln.docstates
+
+# Local IDE and OS files
+.vs/
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+Desktop.ini
+
+# Local distribution and verification artifacts
+dist/
+tmp/
+
+# Agent/internal project notes
+AGENTS.md
+docs/
+
+# Logs and local diagnostics
+*.log
+*.binlog
+*.trx
+coverage/
+coverage.*
+
+# NuGet local outputs
+*.nupkg
+*.snupkg
+packages/

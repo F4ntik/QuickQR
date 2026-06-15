@@ -1,0 +1,468 @@
+<Window x:Class="QuickQR.App.SettingsWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:shell="clr-namespace:System.Windows.Shell;assembly=PresentationFramework"
+        Title="Настройки QuickQR"
+        Icon="Assets/QuickQR.ico"
+        Width="800"
+        Height="660"
+        MinWidth="740"
+        MinHeight="580"
+        WindowStartupLocation="CenterOwner"
+        WindowStyle="None"
+        ResizeMode="CanResize"
+        Background="{DynamicResource AppBackgroundBrush}"
+        FontFamily="Segoe UI"
+        FontSize="14"
+        StateChanged="Window_StateChanged">
+    <shell:WindowChrome.WindowChrome>
+        <shell:WindowChrome CaptionHeight="38"
+                            CornerRadius="0"
+                            GlassFrameThickness="0"
+                            ResizeBorderThickness="6"
+                            UseAeroCaptionButtons="False" />
+    </shell:WindowChrome.WindowChrome>
+
+    <Window.Resources>
+        <Style x:Key="SettingsSection" TargetType="Border" BasedOn="{StaticResource PanelCard}">
+            <Setter Property="Margin" Value="0,0,0,14" />
+        </Style>
+
+        <Style x:Key="SettingsCaption" TargetType="TextBlock" BasedOn="{StaticResource CaptionText}">
+            <Setter Property="Margin" Value="0,3,0,12" />
+        </Style>
+
+        <Style x:Key="TitleBarButton" TargetType="Button">
+            <Setter Property="Background" Value="Transparent" />
+            <Setter Property="Foreground" Value="{DynamicResource TextBrush}" />
+            <Setter Property="BorderThickness" Value="0" />
+            <Setter Property="Padding" Value="0" />
+            <Setter Property="Width" Value="38" />
+            <Setter Property="Height" Value="32" />
+            <Setter Property="Cursor" Value="Hand" />
+            <Setter Property="FontFamily" Value="Segoe MDL2 Assets" />
+            <Setter Property="FontSize" Value="12" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Border x:Name="Chrome"
+                                Background="{TemplateBinding Background}">
+                            <ContentPresenter HorizontalAlignment="Center"
+                                              VerticalAlignment="Center" />
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="Chrome" Property="Background" Value="{DynamicResource PrimarySoftBrush}" />
+                            </Trigger>
+                            <Trigger Property="IsPressed" Value="True">
+                                <Setter TargetName="Chrome" Property="Opacity" Value="0.75" />
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <Style x:Key="TitleBarCloseButton" TargetType="Button" BasedOn="{StaticResource TitleBarButton}">
+            <Style.Triggers>
+                <Trigger Property="IsMouseOver" Value="True">
+                    <Setter Property="Background" Value="{DynamicResource DangerBrush}" />
+                    <Setter Property="Foreground" Value="White" />
+                </Trigger>
+            </Style.Triggers>
+        </Style>
+
+        <Style x:Key="SettingsSideTabItem" TargetType="TabItem" BasedOn="{StaticResource {x:Type TabItem}}">
+            <Setter Property="Width" Value="176" />
+            <Setter Property="Height" Value="38" />
+            <Setter Property="Margin" Value="0,0,2,10" />
+            <Setter Property="Padding" Value="12,0" />
+            <Setter Property="FontSize" Value="14" />
+            <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+            <Setter Property="VerticalContentAlignment" Value="Center" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="TabItem">
+                        <Border x:Name="TabChrome"
+                                Background="{DynamicResource CardBackgroundBrush}"
+                                BorderBrush="{DynamicResource BorderBrushSoft}"
+                                BorderThickness="1"
+                                CornerRadius="7"
+                                Padding="{TemplateBinding Padding}"
+                                Margin="1"
+                                SnapsToDevicePixels="True">
+                            <ContentPresenter ContentSource="Header"
+                                              HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}"
+                                              VerticalAlignment="{TemplateBinding VerticalContentAlignment}" />
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsSelected" Value="True">
+                                <Setter TargetName="TabChrome" Property="Background" Value="{DynamicResource PrimarySoftBrush}" />
+                                <Setter TargetName="TabChrome" Property="BorderBrush" Value="#A9C7FA" />
+                                <Setter Property="Foreground" Value="{DynamicResource PrimaryBrush}" />
+                                <Setter Property="FontWeight" Value="SemiBold" />
+                            </Trigger>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="TabChrome" Property="BorderBrush" Value="{DynamicResource BorderBrushStrong}" />
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <Style x:Key="SettingsSideTabs" TargetType="TabControl">
+            <Setter Property="Background" Value="Transparent" />
+            <Setter Property="BorderThickness" Value="0" />
+            <Setter Property="TabStripPlacement" Value="Left" />
+            <Setter Property="ItemContainerStyle" Value="{StaticResource SettingsSideTabItem}" />
+            <Setter Property="ItemsPanel">
+                <Setter.Value>
+                    <ItemsPanelTemplate>
+                        <StackPanel />
+                    </ItemsPanelTemplate>
+                </Setter.Value>
+            </Setter>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="TabControl">
+                        <Grid KeyboardNavigation.TabNavigation="Local">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="202" />
+                                <ColumnDefinition Width="16" />
+                                <ColumnDefinition Width="*" />
+                            </Grid.ColumnDefinitions>
+
+                            <Border Grid.Column="0"
+                                    Background="{DynamicResource PrimarySubtleBrush}"
+                                    BorderBrush="{DynamicResource BorderBrushSoft}"
+                                    BorderThickness="1"
+                                    CornerRadius="8"
+                                    Padding="10"
+                                    Height="308"
+                                    VerticalAlignment="Top"
+                                    ClipToBounds="False">
+                                <ItemsPresenter KeyboardNavigation.TabIndex="1"
+                                                ClipToBounds="False" />
+                            </Border>
+
+                            <ContentControl Grid.Column="2"
+                                            Content="{Binding SelectedContent, RelativeSource={RelativeSource TemplatedParent}}"
+                                            ContentTemplate="{Binding SelectedContentTemplate, RelativeSource={RelativeSource TemplatedParent}}"
+                                            ContentStringFormat="{Binding SelectedContentStringFormat, RelativeSource={RelativeSource TemplatedParent}}"
+                                            VerticalAlignment="Top"
+                                            KeyboardNavigation.TabIndex="2"
+                                            KeyboardNavigation.TabNavigation="Local" />
+                        </Grid>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+    </Window.Resources>
+
+    <Border Background="{DynamicResource AppBackgroundBrush}">
+        <Grid>
+            <Grid.RowDefinitions>
+                <RowDefinition Height="38" />
+                <RowDefinition Height="*" />
+            </Grid.RowDefinitions>
+
+            <Border Grid.Row="0"
+                    Background="{DynamicResource CardBackgroundBrush}"
+                    BorderBrush="{DynamicResource BorderBrushSoft}"
+                    BorderThickness="0,0,0,1"
+                    MouseLeftButtonDown="TitleBar_MouseLeftButtonDown">
+                <DockPanel LastChildFill="False">
+                    <StackPanel Orientation="Horizontal"
+                                DockPanel.Dock="Left"
+                                VerticalAlignment="Center"
+                                Margin="12,0,10,0">
+                        <Border Width="26"
+                                Height="26"
+                                Background="{DynamicResource PrimaryBrush}"
+                                CornerRadius="6"
+                                Margin="0,0,8,0">
+                            <TextBlock Text="QR"
+                                       Foreground="White"
+                                       FontSize="11"
+                                       FontWeight="SemiBold"
+                                       HorizontalAlignment="Center"
+                                       VerticalAlignment="Center" />
+                        </Border>
+                        <StackPanel VerticalAlignment="Center">
+                            <TextBlock Text="Настройки QuickQR"
+                                       FontSize="14"
+                                       FontWeight="SemiBold"
+                                       Foreground="{DynamicResource TextBrush}" />
+                            <TextBlock Text="Захват, распознавание, история и экспорт"
+                                       Style="{StaticResource CaptionText}"
+                                       FontSize="11"
+                                       MaxWidth="430"
+                                       TextTrimming="CharacterEllipsis" />
+                        </StackPanel>
+                    </StackPanel>
+
+                    <StackPanel Orientation="Horizontal"
+                                DockPanel.Dock="Right"
+                                VerticalAlignment="Center"
+                                shell:WindowChrome.IsHitTestVisibleInChrome="True">
+                        <Button Style="{StaticResource TitleBarButton}"
+                                Content="&#xE921;"
+                                Click="MinimizeButton_Click"
+                                ToolTip="Свернуть" />
+                        <Button Style="{StaticResource TitleBarButton}"
+                                Click="MaximizeButton_Click"
+                                ToolTip="Развернуть">
+                            <TextBlock x:Name="SettingsMaximizeGlyph" Text="&#xE922;" />
+                        </Button>
+                        <Button Style="{StaticResource TitleBarCloseButton}"
+                                Content="&#xE8BB;"
+                                Click="CloseButton_Click"
+                                ToolTip="Закрыть" />
+                    </StackPanel>
+                </DockPanel>
+            </Border>
+
+            <Grid Grid.Row="1" Margin="22">
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="*" />
+                    <RowDefinition Height="Auto" />
+                </Grid.RowDefinitions>
+
+        <TabControl Grid.Row="0" Style="{StaticResource SettingsSideTabs}">
+            <TabItem Header="Основные">
+                <ScrollViewer VerticalScrollBarVisibility="Auto">
+                    <StackPanel Margin="0,14,0,0">
+                        <Border Style="{StaticResource SettingsSection}">
+                            <StackPanel>
+                                <TextBlock Text="Окно" Style="{StaticResource SectionTitle}" />
+                                <TextBlock Text="Поведение QuickQR после захвата текста и при повторном открытии."
+                                           Style="{StaticResource SettingsCaption}" />
+
+                                <CheckBox Content="Показывать окно поверх остальных окон"
+                                          IsChecked="{Binding AlwaysOnTop}" />
+                                <CheckBox Content="Восстанавливать буфер обмена после захвата"
+                                          IsChecked="{Binding RestoreClipboardAfterCapture}" />
+                                <CheckBox Content="Запускать QuickQR вместе с Windows"
+                                          IsChecked="{Binding StartWithWindows}" />
+                            </StackPanel>
+                        </Border>
+
+                        <Border Style="{StaticResource SettingsSection}">
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="18" />
+                                    <ColumnDefinition Width="*" />
+                                </Grid.ColumnDefinitions>
+
+                                <StackPanel Grid.Column="0">
+                                    <TextBlock Text="Тема" Style="{StaticResource InputLabel}" />
+                                    <ComboBox ItemsSource="{Binding ThemeOptions, RelativeSource={RelativeSource AncestorType=Window}}"
+                                              DisplayMemberPath="Label"
+                                              SelectedValuePath="Value"
+                                              SelectedValue="{Binding Theme}" />
+                                </StackPanel>
+
+                                <StackPanel Grid.Column="2">
+                                    <TextBlock Text="Язык" Style="{StaticResource InputLabel}" />
+                                    <ComboBox ItemsSource="{Binding LanguageOptions, RelativeSource={RelativeSource AncestorType=Window}}"
+                                              DisplayMemberPath="Label"
+                                              SelectedValuePath="Value"
+                                              SelectedValue="{Binding Language}" />
+                                </StackPanel>
+                            </Grid>
+                        </Border>
+                    </StackPanel>
+                </ScrollViewer>
+            </TabItem>
+
+            <TabItem Header="Распознавание">
+                <ScrollViewer VerticalScrollBarVisibility="Auto">
+                    <StackPanel Margin="0,14,0,0">
+                        <Border Style="{StaticResource SettingsSection}">
+                            <StackPanel>
+                                <TextBlock Text="Неоднозначный текст" Style="{StaticResource SectionTitle}" />
+                                <TextBlock Text="Тип, который QuickQR выберет, если строка похожа на номер или код, но уверенности недостаточно."
+                                           Style="{StaticResource SettingsCaption}" />
+
+                                <TextBlock Text="Тип по умолчанию" Style="{StaticResource InputLabel}" />
+                                <ComboBox Width="260"
+                                          HorizontalAlignment="Left"
+                                          ItemsSource="{Binding DefaultTypeOptions, RelativeSource={RelativeSource AncestorType=Window}}"
+                                          DisplayMemberPath="Label"
+                                          SelectedValuePath="Value"
+                                          SelectedValue="{Binding DefaultTypeWhenUnsure}" />
+                            </StackPanel>
+                        </Border>
+                    </StackPanel>
+                </ScrollViewer>
+            </TabItem>
+
+            <TabItem Header="История">
+                <ScrollViewer VerticalScrollBarVisibility="Auto">
+                    <StackPanel Margin="0,14,0,0">
+                        <Border Style="{StaticResource SettingsSection}">
+                            <StackPanel>
+                                <TextBlock Text="Сохранение" Style="{StaticResource SectionTitle}" />
+                                <TextBlock Text="История хранится локально в профиле Windows."
+                                           Style="{StaticResource SettingsCaption}" />
+
+                                <CheckBox Content="Сохранять историю QR"
+                                          IsChecked="{Binding SaveHistory}" />
+
+                                <TextBlock Text="Максимум записей истории" Style="{StaticResource InputLabel}" Margin="0,6,0,7" />
+                                <TextBox x:Name="MaxHistoryItemsTextBox"
+                                         Text="{Binding MaxHistoryItems, UpdateSourceTrigger=PropertyChanged, ValidatesOnExceptions=True}"
+                                         Width="130"
+                                         HorizontalAlignment="Left" />
+                            </StackPanel>
+                        </Border>
+
+                        <Border Style="{StaticResource SettingsSection}">
+                            <Grid>
+                                <Grid.RowDefinitions>
+                                    <RowDefinition Height="Auto" />
+                                    <RowDefinition Height="Auto" />
+                                </Grid.RowDefinitions>
+
+                                <StackPanel Grid.Row="0">
+                                    <TextBlock Text="Очистка" Style="{StaticResource SectionTitle}" />
+                                    <TextBlock Text="Удаляет все сохраненные записи истории без изменения остальных настроек."
+                                               Style="{StaticResource SettingsCaption}" />
+                                </StackPanel>
+
+                                <Button Style="{StaticResource DangerButton}"
+                                        Grid.Row="1"
+                                        HorizontalAlignment="Right"
+                                        Margin="0,4,0,0"
+                                        Click="ClearHistoryButton_Click">
+                                    <StackPanel Orientation="Horizontal">
+                                        <TextBlock Text="&#xE74D;" Style="{StaticResource IconGlyph}" />
+                                        <TextBlock Text="Очистить историю" />
+                                    </StackPanel>
+                                </Button>
+                            </Grid>
+                        </Border>
+                    </StackPanel>
+                </ScrollViewer>
+            </TabItem>
+
+            <TabItem Header="Приватность">
+                <ScrollViewer VerticalScrollBarVisibility="Auto">
+                    <StackPanel Margin="0,14,0,0">
+                        <Border Style="{StaticResource SettingsSection}">
+                            <StackPanel>
+                                <TextBlock Text="Защита истории" Style="{StaticResource SectionTitle}" />
+                                <TextBlock Text="Проверяется перед записью нового QR в историю."
+                                           Style="{StaticResource SettingsCaption}" />
+
+                                <CheckBox Content="Не сохранять чувствительные данные"
+                                          IsChecked="{Binding DoNotSaveSensitiveData}" />
+                                <CheckBox Content="Не сохранять пароли Wi-Fi"
+                                          IsChecked="{Binding DoNotSaveWifiPasswords}" />
+                            </StackPanel>
+                        </Border>
+                    </StackPanel>
+                </ScrollViewer>
+            </TabItem>
+
+            <TabItem Header="Экспорт">
+                <ScrollViewer VerticalScrollBarVisibility="Auto">
+                    <StackPanel Margin="0,14,0,0">
+                        <Border Style="{StaticResource SettingsSection}">
+                            <StackPanel>
+                                <TextBlock Text="QR-код" Style="{StaticResource SectionTitle}" />
+                                <TextBlock Text="Уровень коррекции ошибок применяется к preview, копированию PNG и сохранению PNG/SVG."
+                                           Style="{StaticResource SettingsCaption}" />
+
+                                <TextBlock Text="Коррекция ошибок" Style="{StaticResource InputLabel}" />
+                                <ComboBox Width="260"
+                                          HorizontalAlignment="Left"
+                                          ItemsSource="{Binding ErrorCorrectionOptions, RelativeSource={RelativeSource AncestorType=Window}}"
+                                          DisplayMemberPath="Label"
+                                          SelectedValuePath="Value"
+                                          SelectedValue="{Binding ErrorCorrectionLevel}" />
+
+                                <TextBlock Text="Размер увеличенного QR" Style="{StaticResource InputLabel}" Margin="0,14,0,7" />
+                                <DockPanel LastChildFill="False">
+                                    <TextBox x:Name="QrZoomSizeTextBox"
+                                             Text="{Binding QrZoomSize, UpdateSourceTrigger=PropertyChanged, ValidatesOnExceptions=True}"
+                                             Width="130"
+                                             HorizontalAlignment="Left" />
+                                    <TextBlock Text="px"
+                                               DockPanel.Dock="Right"
+                                               Style="{StaticResource CaptionText}"
+                                               VerticalAlignment="Center"
+                                               Margin="8,0,0,0" />
+                                </DockPanel>
+                                <TextBlock Text="Допустимый диапазон: 360-900 px."
+                                           Style="{StaticResource SettingsCaption}"
+                                           Margin="0,8,0,0" />
+                            </StackPanel>
+                        </Border>
+                    </StackPanel>
+                </ScrollViewer>
+            </TabItem>
+
+            <TabItem Header="Горячие клавиши">
+                <ScrollViewer VerticalScrollBarVisibility="Auto">
+                    <StackPanel Margin="0,14,0,0">
+                        <Border Style="{StaticResource SettingsSection}">
+                            <StackPanel>
+                                <TextBlock Text="Захват выделенного текста" Style="{StaticResource SectionTitle}" />
+                                <TextBlock Text="Поставьте курсор в поле и нажмите новую комбинацию."
+                                           Style="{StaticResource SettingsCaption}" />
+
+                                <TextBlock Text="Глобальная горячая клавиша" Style="{StaticResource InputLabel}" />
+                                <DockPanel LastChildFill="True">
+                                    <Button Style="{StaticResource QuietButton}"
+                                            DockPanel.Dock="Right"
+                                            Margin="10,0,0,0"
+                                            Click="ResetHotkeyButton_Click">
+                                        <StackPanel Orientation="Horizontal">
+                                            <TextBlock Text="&#xE777;" Style="{StaticResource IconGlyph}" />
+                                            <TextBlock Text="По умолчанию" />
+                                        </StackPanel>
+                                    </Button>
+                                    <TextBox x:Name="HotkeyTextBox"
+                                             Text="{Binding Hotkey, UpdateSourceTrigger=PropertyChanged}"
+                                             IsReadOnly="True"
+                                             PreviewKeyDown="HotkeyTextBox_PreviewKeyDown"
+                                             ToolTip="Поддерживаются Ctrl, Alt, Shift, Win и обычная клавиша." />
+                                </DockPanel>
+                            </StackPanel>
+                        </Border>
+                    </StackPanel>
+                </ScrollViewer>
+            </TabItem>
+        </TabControl>
+
+        <DockPanel Grid.Row="1" Margin="0,16,0,0">
+            <TextBlock x:Name="StatusText"
+                       DockPanel.Dock="Left"
+                       Style="{StaticResource CaptionText}"
+                       VerticalAlignment="Center"
+                       Text="Изменения применяются после сохранения." />
+
+            <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
+                <Button Style="{StaticResource PrimaryButton}"
+                        Click="SaveButton_Click"
+                        Margin="0,0,8,0">
+                    <StackPanel Orientation="Horizontal">
+                        <TextBlock Text="&#xE74E;" Style="{StaticResource IconGlyph}" />
+                        <TextBlock Text="Сохранить" />
+                    </StackPanel>
+                </Button>
+                <Button Style="{StaticResource QuietButton}" Click="CancelButton_Click">
+                    <StackPanel Orientation="Horizontal">
+                        <TextBlock Text="&#xE711;" Style="{StaticResource IconGlyph}" />
+                        <TextBlock Text="Отмена" />
+                    </StackPanel>
+                </Button>
+            </StackPanel>
+        </DockPanel>
+            </Grid>
+        </Grid>
+    </Border>
+</Window>
