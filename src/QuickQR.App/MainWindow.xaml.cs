@@ -157,7 +157,11 @@ public partial class MainWindow : Window
 
     private void TemplatesButton_Click(object sender, RoutedEventArgs e)
     {
-        System.Windows.MessageBox.Show(this, "Окно шаблонов отложено после MVP. Core-модель шаблонов уже добавлена.", "QuickQR", MessageBoxButton.OK, MessageBoxImage.Information);
+        var window = new TemplatesWindow(_viewModel)
+        {
+            Owner = this
+        };
+        window.ShowDialog();
     }
 
     private void TypeBadgeButton_Click(object sender, RoutedEventArgs e)

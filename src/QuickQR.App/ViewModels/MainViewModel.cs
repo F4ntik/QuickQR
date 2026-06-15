@@ -334,6 +334,21 @@ public sealed class MainViewModel : ObservableObject
         await Task.CompletedTask;
     }
 
+    public void ApplyTemplatePayload(QrPayloadType type, string displayName, string payload)
+    {
+        _suppressSourceRebuild = true;
+        SourceText = displayName;
+        _suppressSourceRebuild = false;
+
+        IsManualType = true;
+        PayloadOverridden = true;
+        TypeBadge = "Вручную";
+        SelectTypeWithoutRebuild(type == QrPayloadType.Auto ? QrPayloadType.Text : type);
+        SetPayloadFromBuilder(payload);
+        PayloadOverridden = true;
+        StatusMessage = "Payload применен из шаблона.";
+    }
+
     public void ApplySettingsChanged()
     {
         OnPropertyChanged(nameof(QrZoomSize));

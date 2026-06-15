@@ -191,7 +191,13 @@ public partial class App : System.Windows.Application
 
         try
         {
-            var result = await _textCaptureService.CaptureSelectedTextAsync(Settings.RestoreClipboardAfterCapture).ConfigureAwait(true);
+            var triggerVirtualKey = _hotkeyService?.RegisteredVirtualKey is { } registeredVirtualKey
+                ? (ushort?)registeredVirtualKey
+                : null;
+            var result = await _textCaptureService.CaptureSelectedTextAsync(
+                Settings.RestoreClipboardAfterCapture,
+                triggerVirtualKey,
+                CancellationToken.None).ConfigureAwait(true);
             if (!result.HasText)
             {
                 MainViewModel.StatusMessage = result.StatusMessage;

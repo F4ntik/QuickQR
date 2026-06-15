@@ -64,6 +64,26 @@ public sealed class MainViewModelTests
         Assert.Equal(460, viewModel.WindowMinWidth);
     }
 
+    [Fact]
+    public void ApplyTemplatePayload_sets_manual_payload_type_and_regenerates_qr()
+    {
+        var viewModel = CreateViewModel();
+
+        viewModel.ApplyTemplatePayload(
+            QrPayloadType.Messenger,
+            "WhatsApp",
+            "https://wa.me/31612345678?text=Hello%20World");
+
+        Assert.True(viewModel.IsManualType);
+        Assert.True(viewModel.PayloadOverridden);
+        Assert.Equal("Вручную", viewModel.TypeBadge);
+        Assert.Equal(QrPayloadType.Messenger, viewModel.SelectedTypeOption.Type);
+        Assert.Equal("WhatsApp", viewModel.SourceText);
+        Assert.Equal("https://wa.me/31612345678?text=Hello%20World", viewModel.Payload);
+        Assert.NotNull(viewModel.QrImage);
+        Assert.Equal("Payload применен из шаблона.", viewModel.StatusMessage);
+    }
+
     private static MainViewModel CreateViewModel()
     {
         var settings = new AppSettings

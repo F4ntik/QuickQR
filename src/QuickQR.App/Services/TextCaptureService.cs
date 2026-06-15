@@ -36,10 +36,31 @@ public sealed record TextCaptureResult(string Text, TextCaptureMethod Method, st
 public sealed class TextCaptureService
 {
     private const int CaptureTimeoutMilliseconds = 900;
+    private const int UiAutomationTimeoutMilliseconds = 350;
     private const int PollIntervalMilliseconds = 45;
     private const int ForegroundStabilizationDelayMilliseconds = 80;
     private const int ModifierReleaseTimeoutMilliseconds = 1200;
     private static readonly TimeSpan ClipboardRetryDelay = TimeSpan.FromMilliseconds(25);
+    private static readonly string[] UiAutomationSkipProcesses =
+    [
+        "discord",
+        "discordcanary",
+        "discordptb",
+        "steam",
+        "steamwebhelper"
+    ];
+
+    private static readonly ushort[][] StandardCopyShortcutSequences =
+    [
+        [VirtualKey.Control, VirtualKey.C],
+        [VirtualKey.Control, VirtualKey.Insert]
+    ];
+
+    private static readonly ushort[][] TerminalCopyShortcutSequences =
+    [
+        [VirtualKey.Control, VirtualKey.Shift, VirtualKey.C]
+    ];
+
     private static readonly ushort[] ModifierVirtualKeys =
     [
         VirtualKey.Control,
@@ -57,16 +78,63 @@ public sealed class TextCaptureService
 
     internal static IReadOnlyList<ushort> ModifierVirtualKeysForCapture => ModifierVirtualKeys;
 
-    public async Task<TextCaptureResult> CaptureSelectedTextAsync(bool restoreClipboard, CancellationToken cancellationToken = default)
+    public async Task<TextCaptureResult> CaptureSelectedTextAsync(
+        bool restoreClipboard,
+        ushort? triggerVirtualKey = null,
+        CancellationToken cancellationToken = default)
     {
         var foregroundWindow = GetForegroundWindow();
-        var automationText = TryCaptureSelectedTextWithUiAutomation(foregroundWindow);
-        if (!string.IsNullOrWhiteSpace(automationText))
+        var foregroundProcessName = GetForegroundProcessName(foregroundWindow);
+
+        if (!ShouldSkipUiAutomation(foregroundProcessName))
         {
-            return TextCaptureResult.Success(automationText, TextCaptureMethod.UiAutomation);
+            var automationText = await TryCaptureSelectedTextWithUiAutomationAsync(foregroundWindow, cancellationToken).ConfigureAwait(true);
+            if (!string.IsNullOrWhiteSpace(automationText))
+            {
+                return TextCaptureResult.Success(automationText, TextCaptureMethod.UiAutomation);
+            }
         }
 
-        return await CaptureWithClipboardFallbackAsync(foregroundWindow, restoreClipboard, cancellationToken).ConfigureAwait(true);
+        return await CaptureWithClipboardFallbackAsync(
+            foregroundWindow,
+            foregroundProcessName,
+            restoreClipboard,
+            triggerVirtualKey,
+            cancellationToken).ConfigureAwait(true);
+    }
+
+    private static async Task<string> TryCaptureSelectedTextWithUiAutomationAsync(
+        IntPtr foregroundWindow,
+        CancellationToken cancellationToken)
+    {
+        var completion = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var thread = new Thread(() =>
+        {
+            try
+            {
+                completion.TrySetResult(TryCaptureSelectedTextWithUiAutomation(foregroundWindow));
+            }
+            catch
+            {
+                completion.TrySetResult(string.Empty);
+            }
+        })
+        {
+            IsBackground = true,
+            Name = "QuickQR UI Automation text capture"
+        };
+        thread.SetApartmentState(ApartmentState.STA);
+        thread.Start();
+
+        var timeoutTask = Task.Delay(UiAutomationTimeoutMilliseconds, cancellationToken);
+        var completedTask = await Task.WhenAny(completion.Task, timeoutTask).ConfigureAwait(true);
+        if (completedTask == completion.Task)
+        {
+            return await completion.Task.ConfigureAwait(true);
+        }
+
+        cancellationToken.ThrowIfCancellationRequested();
+        return string.Empty;
     }
 
     private static string TryCaptureSelectedTextWithUiAutomation(IntPtr foregroundWindow)
@@ -155,7 +223,9 @@ public sealed class TextCaptureService
 
     private static async Task<TextCaptureResult> CaptureWithClipboardFallbackAsync(
         IntPtr foregroundWindow,
+        string? foregroundProcessName,
         bool restoreClipboard,
+        ushort? triggerVirtualKey,
         CancellationToken cancellationToken)
     {
         IDataObject? originalClipboard = null;
@@ -163,20 +233,18 @@ public sealed class TextCaptureService
 
         try
         {
-            var copyStrategy = SelectClipboardCopyStrategy(GetForegroundProcessName(foregroundWindow));
+            var copyStrategy = SelectClipboardCopyStrategy(foregroundProcessName);
             originalClipboard = await GetClipboardDataObjectWithRetryAsync(cancellationToken).ConfigureAwait(true);
             marker = "__QuickQR_CAPTURE_MARKER_" + Guid.NewGuid().ToString("N") + "__";
             await SetClipboardTextWithRetryAsync(marker, cancellationToken).ConfigureAwait(true);
 
-            await WaitForModifierKeysReleasedAsync(cancellationToken).ConfigureAwait(true);
-            if (foregroundWindow != IntPtr.Zero)
-            {
-                SetForegroundWindow(foregroundWindow);
-                await Task.Delay(ForegroundStabilizationDelayMilliseconds, cancellationToken).ConfigureAwait(true);
-            }
-
-            SendCopyShortcut(copyStrategy);
-            var text = await WaitForCopiedTextAsync(marker, cancellationToken).ConfigureAwait(true);
+            await WaitForCaptureKeysReleasedAsync(triggerVirtualKey, cancellationToken).ConfigureAwait(true);
+            var copyResult = await CaptureWithCopyShortcutsAsync(
+                foregroundWindow,
+                marker,
+                copyStrategy,
+                cancellationToken).ConfigureAwait(true);
+            var text = copyResult.Text;
 
             if (restoreClipboard && originalClipboard is not null)
             {
@@ -188,7 +256,10 @@ public sealed class TextCaptureService
             }
 
             return string.IsNullOrWhiteSpace(text)
-                ? TextCaptureResult.Empty()
+                ? TextCaptureResult.Empty(
+                    copyResult.AnyShortcutSent
+                        ? null
+                        : "Windows не разрешил QuickQR отправить команду копирования в это приложение.")
                 : TextCaptureResult.Success(
                     text,
                     copyStrategy == ClipboardCopyStrategy.Terminal
@@ -207,10 +278,63 @@ public sealed class TextCaptureService
         }
     }
 
-    private static async Task WaitForModifierKeysReleasedAsync(CancellationToken cancellationToken)
+    private static async Task<CopyShortcutCaptureResult> CaptureWithCopyShortcutsAsync(
+        IntPtr foregroundWindow,
+        string marker,
+        ClipboardCopyStrategy copyStrategy,
+        CancellationToken cancellationToken)
+    {
+        var shortcutSequences = CopyShortcutSequencesForStrategy(copyStrategy);
+        var isFirstAttempt = true;
+        var anyShortcutSent = false;
+
+        foreach (var shortcutSequence in shortcutSequences)
+        {
+            foreach (var dispatchMode in CopyShortcutDispatchModes)
+            {
+                if (isFirstAttempt)
+                {
+                    isFirstAttempt = false;
+                }
+                else
+                {
+                    await SetClipboardTextWithRetryAsync(marker, cancellationToken).ConfigureAwait(true);
+                }
+
+                await FocusCaptureTargetAsync(foregroundWindow, cancellationToken).ConfigureAwait(true);
+                if (!TrySendShortcut(shortcutSequence, dispatchMode))
+                {
+                    continue;
+                }
+
+                anyShortcutSent = true;
+                var text = await WaitForCopiedTextAsync(marker, cancellationToken).ConfigureAwait(true);
+                if (!string.IsNullOrWhiteSpace(text))
+                {
+                    return new CopyShortcutCaptureResult(text, anyShortcutSent);
+                }
+            }
+        }
+
+        return new CopyShortcutCaptureResult(string.Empty, anyShortcutSent);
+    }
+
+    private static async Task FocusCaptureTargetAsync(IntPtr foregroundWindow, CancellationToken cancellationToken)
+    {
+        if (foregroundWindow == IntPtr.Zero)
+        {
+            return;
+        }
+
+        SetForegroundWindow(foregroundWindow);
+        await Task.Delay(ForegroundStabilizationDelayMilliseconds, cancellationToken).ConfigureAwait(true);
+    }
+
+    private static async Task WaitForCaptureKeysReleasedAsync(ushort? triggerVirtualKey, CancellationToken cancellationToken)
     {
         var started = Environment.TickCount64;
-        while (ModifierVirtualKeys.Any(IsKeyDown))
+        var keysToWaitFor = VirtualKeysForCaptureRelease(triggerVirtualKey);
+        while (keysToWaitFor.Any(IsKeyDown))
         {
             if (Environment.TickCount64 - started >= ModifierReleaseTimeoutMilliseconds)
             {
@@ -221,6 +345,16 @@ public sealed class TextCaptureService
         }
     }
 
+    internal static IReadOnlyList<ushort> VirtualKeysForCaptureRelease(ushort? triggerVirtualKey)
+    {
+        if (triggerVirtualKey is null || ModifierVirtualKeys.Contains(triggerVirtualKey.Value))
+        {
+            return ModifierVirtualKeys;
+        }
+
+        return [.. ModifierVirtualKeys, triggerVirtualKey.Value];
+    }
+
     internal static ClipboardCopyStrategy SelectClipboardCopyStrategy(string? processName)
     {
         return IsKnownTerminalProcess(processName)
@@ -228,23 +362,42 @@ public sealed class TextCaptureService
             : ClipboardCopyStrategy.Standard;
     }
 
+    internal static IReadOnlyList<ushort[]> CopyShortcutSequencesForStrategy(ClipboardCopyStrategy copyStrategy)
+    {
+        return copyStrategy == ClipboardCopyStrategy.Terminal
+            ? TerminalCopyShortcutSequences
+            : StandardCopyShortcutSequences;
+    }
+
+    internal static bool ShouldSkipUiAutomation(string? processName)
+    {
+        var normalized = NormalizeProcessName(processName);
+        return normalized is not null && UiAutomationSkipProcesses.Contains(normalized, StringComparer.OrdinalIgnoreCase);
+    }
+
     internal static bool IsKnownTerminalProcess(string? processName)
     {
-        if (string.IsNullOrWhiteSpace(processName))
-        {
-            return false;
-        }
+        var normalized = NormalizeProcessName(processName);
 
-        var normalized = processName.EndsWith(".exe", StringComparison.OrdinalIgnoreCase)
-            ? processName[..^4]
-            : processName;
-
-        return normalized.Equals("WindowsTerminal", StringComparison.OrdinalIgnoreCase) ||
+        return normalized is not null &&
+               (normalized.Equals("WindowsTerminal", StringComparison.OrdinalIgnoreCase) ||
                normalized.Equals("OpenConsole", StringComparison.OrdinalIgnoreCase) ||
                normalized.Equals("conhost", StringComparison.OrdinalIgnoreCase) ||
                normalized.Equals("cmd", StringComparison.OrdinalIgnoreCase) ||
                normalized.Equals("powershell", StringComparison.OrdinalIgnoreCase) ||
-               normalized.Equals("pwsh", StringComparison.OrdinalIgnoreCase);
+               normalized.Equals("pwsh", StringComparison.OrdinalIgnoreCase));
+    }
+
+    private static string? NormalizeProcessName(string? processName)
+    {
+        if (string.IsNullOrWhiteSpace(processName))
+        {
+            return null;
+        }
+
+        return processName.EndsWith(".exe", StringComparison.OrdinalIgnoreCase)
+            ? processName[..^4]
+            : processName;
     }
 
     private static string? GetForegroundProcessName(IntPtr foregroundWindow)
@@ -371,41 +524,51 @@ public sealed class TextCaptureService
             cancellationToken).ConfigureAwait(true);
     }
 
-    private static void SendCopyShortcut(ClipboardCopyStrategy copyStrategy)
+    private static bool TrySendShortcut(IReadOnlyList<ushort> virtualKeys, CopyShortcutDispatchMode dispatchMode)
     {
-        if (copyStrategy == ClipboardCopyStrategy.Terminal)
-        {
-            SendShortcut(VirtualKey.Control, VirtualKey.Shift, VirtualKey.C);
-            return;
-        }
-
-        SendShortcut(VirtualKey.Control, VirtualKey.C);
-    }
-
-    private static void SendShortcut(params ushort[] virtualKeys)
-    {
-        var inputs = new List<INPUT>(virtualKeys.Length * 2);
+        var inputs = new List<INPUT>(virtualKeys.Count * 2);
         foreach (var virtualKey in virtualKeys)
         {
-            inputs.Add(KeyboardInput(virtualKey, false));
+            if (!TryCreateKeyboardInput(virtualKey, false, dispatchMode, out var input))
+            {
+                return false;
+            }
+
+            inputs.Add(input);
         }
 
-        for (var index = virtualKeys.Length - 1; index >= 0; index--)
+        for (var index = virtualKeys.Count - 1; index >= 0; index--)
         {
-            inputs.Add(KeyboardInput(virtualKeys[index], true));
+            if (!TryCreateKeyboardInput(virtualKeys[index], true, dispatchMode, out var input))
+            {
+                return false;
+            }
+
+            inputs.Add(input);
         }
 
         var inputArray = inputs.ToArray();
         var sent = SendInput((uint)inputArray.Length, inputArray, Marshal.SizeOf<INPUT>());
-        if (sent != inputArray.Length)
-        {
-            throw new InvalidOperationException("Не удалось отправить команду копирования.");
-        }
+        return sent == inputArray.Length;
+    }
+
+    private static bool TryCreateKeyboardInput(
+        ushort key,
+        bool keyUp,
+        CopyShortcutDispatchMode dispatchMode,
+        out INPUT input)
+    {
+        input = dispatchMode == CopyShortcutDispatchMode.ScanCode
+            ? KeyboardScanCodeInput(key, keyUp)
+            : KeyboardVirtualKeyInput(key, keyUp);
+
+        return input.Data.Keyboard.ScanCode != 0 ||
+               dispatchMode == CopyShortcutDispatchMode.VirtualKey;
     }
 
     private static bool IsKeyDown(ushort virtualKey) => (GetAsyncKeyState(virtualKey) & 0x8000) != 0;
 
-    private static INPUT KeyboardInput(ushort key, bool keyUp)
+    private static INPUT KeyboardVirtualKeyInput(ushort key, bool keyUp)
     {
         return new INPUT
         {
@@ -424,8 +587,63 @@ public sealed class TextCaptureService
         };
     }
 
+    private static INPUT KeyboardScanCodeInput(ushort key, bool keyUp)
+    {
+        var scanCode = (ushort)MapVirtualKey(key, MapVirtualKeyVirtualKeyToScanCode);
+        var flags = KeyEventScancode;
+        if (keyUp)
+        {
+            flags |= KeyEventKeyUp;
+        }
+
+        if (UsesExtendedScanCode(key))
+        {
+            flags |= KeyEventExtendedKey;
+        }
+
+        return new INPUT
+        {
+            Type = InputKeyboard,
+            Data = new InputUnion
+            {
+                Keyboard = new KEYBDINPUT
+                {
+                    VirtualKey = 0,
+                    ScanCode = scanCode,
+                    Flags = flags,
+                    Time = 0,
+                    ExtraInfo = UIntPtr.Zero
+                }
+            }
+        };
+    }
+
+    internal static bool UsesExtendedScanCode(ushort virtualKey)
+    {
+        return virtualKey is VirtualKey.Insert
+            or VirtualKey.Delete
+            or VirtualKey.Home
+            or VirtualKey.End
+            or VirtualKey.PageUp
+            or VirtualKey.PageDown
+            or VirtualKey.Left
+            or VirtualKey.Up
+            or VirtualKey.Right
+            or VirtualKey.Down
+            or VirtualKey.RightControl
+            or VirtualKey.RightAlt;
+    }
+
     private const uint InputKeyboard = 1;
+    private const uint KeyEventExtendedKey = 0x0001;
     private const uint KeyEventKeyUp = 0x0002;
+    private const uint KeyEventScancode = 0x0008;
+    private const uint MapVirtualKeyVirtualKeyToScanCode = 0;
+    private static readonly CopyShortcutDispatchMode[] CopyShortcutDispatchModes =
+    [
+        CopyShortcutDispatchMode.VirtualKey,
+        CopyShortcutDispatchMode.ScanCode
+    ];
 
     private static class VirtualKey
     {
@@ -441,6 +659,16 @@ public sealed class TextCaptureService
         public const ushort LeftWindows = 0x5B;
         public const ushort RightWindows = 0x5C;
         public const ushort C = 0x43;
+        public const ushort Insert = 0x2D;
+        public const ushort Delete = 0x2E;
+        public const ushort Home = 0x24;
+        public const ushort End = 0x23;
+        public const ushort PageUp = 0x21;
+        public const ushort PageDown = 0x22;
+        public const ushort Left = 0x25;
+        public const ushort Up = 0x26;
+        public const ushort Right = 0x27;
+        public const ushort Down = 0x28;
     }
 
     [StructLayout(LayoutKind.Sequential)]
@@ -481,6 +709,9 @@ public sealed class TextCaptureService
 
     [DllImport("user32.dll", SetLastError = true)]
     private static extern uint SendInput(uint numberOfInputs, INPUT[] inputs, int sizeOfInputStructure);
+
+    [DllImport("user32.dll")]
+    private static extern uint MapVirtualKey(uint code, uint mapType);
 }
 
 internal enum ClipboardCopyStrategy
@@ -488,3 +719,11 @@ internal enum ClipboardCopyStrategy
     Standard,
     Terminal
 }
+
+internal enum CopyShortcutDispatchMode
+{
+    VirtualKey,
+    ScanCode
+}
+
+internal sealed record CopyShortcutCaptureResult(string Text, bool AnyShortcutSent);
