@@ -65,8 +65,9 @@ public sealed class QrPayloadBuilder
         var normalized = PayloadSanitizer.NormalizePhone(phoneSource);
         var phone = normalized.IsValid ? normalized.Value : phoneSource.Trim();
         var body = GetField(fields, "body", string.Empty);
+        var includeBody = bool.TryParse(GetField(fields, "includeBody", "false"), out var enabled) && enabled;
 
-        return string.IsNullOrWhiteSpace(body)
+        return !includeBody || string.IsNullOrWhiteSpace(body)
             ? "sms:" + phone
             : "sms:" + phone + "?body=" + Uri.EscapeDataString(body);
     }
@@ -113,7 +114,21 @@ public sealed class QrPayloadBuilder
     private static string BuildAddress(string source, IReadOnlyDictionary<string, string> fields)
     {
         var address = GetField(fields, "address", source).Trim();
-        return "geo:0,0?q=" + Uri.EscapeDataString(address);
+        var provider = GetField(fields, "provider", "Google Maps");
+        var mode = GetField(fields, "mode", "Search");
+        var destination = GetField(fields, "destination", address);
+
+        if (provider.Equals("Apple Maps", StringComparison.OrdinalIgnoreCase))
+        {
+            return "http://maps.apple.com/?q=" + Uri.EscapeDataString(address);
+        }
+
+        if (mode.Equals("Directions", StringComparison.OrdinalIgnoreCase))
+        {
+            return "https://www.google.com/maps/dir/?api=1&destination=" + Uri.EscapeDataString(destination);
+        }
+
+        return "https://www.google.com/maps/search/?api=1&query=" + Uri.EscapeDataString(address);
     }
 
     private static string BuildMessenger(string source, IReadOnlyDictionary<string, string> fields)

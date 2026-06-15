@@ -16,6 +16,7 @@ public sealed class HotkeyService : IDisposable
     public event EventHandler? HotkeyPressed;
 
     public string? RegisteredHotkey { get; private set; }
+    public uint? RegisteredVirtualKey { get; private set; }
 
     public bool Register(IntPtr windowHandle, string hotkey, out string? error)
     {
@@ -31,6 +32,7 @@ public sealed class HotkeyService : IDisposable
 
         _registered = RegisterHotKey(windowHandle, HotkeyId, gesture.Modifiers | ModNoRepeat, gesture.VirtualKey);
         RegisteredHotkey = _registered ? gesture.DisplayText : null;
+        RegisteredVirtualKey = _registered ? gesture.VirtualKey : null;
         if (!_registered)
         {
             error = "Горячая клавиша занята другим приложением.";
@@ -68,6 +70,7 @@ public sealed class HotkeyService : IDisposable
         UnregisterHotKey(_handle, HotkeyId);
         _registered = false;
         RegisteredHotkey = null;
+        RegisteredVirtualKey = null;
     }
 
     private IntPtr WndProc(IntPtr hwnd, int message, IntPtr wParam, IntPtr lParam, ref bool handled)

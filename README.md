@@ -10,6 +10,7 @@ The app is built with WPF on .NET 8. QR generation happens locally; QuickQR does
 - Hybrid capture strategy: Windows UI Automation first, clipboard copy fallback when an app does not expose selected text.
 - Automatic payload detection for plain text, phone numbers, email addresses, and URLs.
 - Manual payload editing when the generated QR content needs adjustment.
+- Built-in template constructors for app links, phone, SMS, email, maps, messengers, Teams/Slack, cloud links, Wi-Fi, vCard, and calendar events.
 - QR preview with readability feedback.
 - Export QR codes as PNG or SVG.
 - Copy QR PNG, source text, or final payload to the clipboard.
@@ -100,7 +101,7 @@ Directory.Build.props
 - Windows only.
 - No installer is included yet.
 - Selected text capture depends on what the foreground application exposes or allows through clipboard copy.
-- Some advanced QR formats have core support but do not yet have full dedicated UI forms.
+- Custom user-saved template management is not included yet; the current template window provides built-in constructors only.
 
 ## License
 

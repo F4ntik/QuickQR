@@ -95,4 +95,49 @@ public sealed class QrPayloadBuilderTests
 
         Assert.Equal("mailto:client@example.com?subject=%D0%A2%D0%B5%D0%BC%D0%B0%20%D0%BF%D0%B8%D1%81%D1%8C%D0%BC%D0%B0&body=%D0%97%D0%B4%D1%80%D0%B0%D0%B2%D1%81%D1%82%D0%B2%D1%83%D0%B9%D1%82%D0%B5", payload);
     }
+
+    [Fact]
+    public void Build_ReturnsSmsWithoutBodyUnlessExplicitlyEnabled()
+    {
+        var payload = _builder.Build(new QrPayloadRequest
+        {
+            Type = QrPayloadType.Sms,
+            SourceText = "+7 999 123-45-67",
+            Fields = new Dictionary<string, string>
+            {
+                ["body"] = "Hello"
+            }
+        });
+
+        Assert.Equal("sms:+79991234567", payload);
+    }
+
+    [Fact]
+    public void Build_ReturnsSmsWithBody_WhenExplicitlyEnabled()
+    {
+        var payload = _builder.Build(new QrPayloadRequest
+        {
+            Type = QrPayloadType.Sms,
+            SourceText = "+7 999 123-45-67",
+            Fields = new Dictionary<string, string>
+            {
+                ["includeBody"] = "true",
+                ["body"] = "Hello world"
+            }
+        });
+
+        Assert.Equal("sms:+79991234567?body=Hello%20world", payload);
+    }
+
+    [Fact]
+    public void Build_ReturnsGoogleMapsSearchUrl_ForAddress()
+    {
+        var payload = _builder.Build(new QrPayloadRequest
+        {
+            Type = QrPayloadType.Address,
+            SourceText = "Dam Square, Amsterdam"
+        });
+
+        Assert.Equal("https://www.google.com/maps/search/?api=1&query=Dam%20Square%2C%20Amsterdam", payload);
+    }
 }

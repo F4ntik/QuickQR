@@ -81,13 +81,15 @@ public sealed class MainViewModel : ObservableObject
 
         CopySourceCommand = new RelayCommand(CopySource, () => !string.IsNullOrEmpty(SourceText));
         CopyPayloadCommand = new RelayCommand(CopyPayload, () => !string.IsNullOrEmpty(Payload));
+        PasteSourceCommand = new RelayCommand(PasteSource, CanPasteText);
+        PastePayloadCommand = new RelayCommand(PastePayload, CanPasteText);
         CopyPngCommand = new RelayCommand(CopyPng, () => CurrentPngBytes.Length > 0);
         SavePngCommand = new RelayCommand(SavePng, () => CurrentPngBytes.Length > 0);
         SaveSvgCommand = new RelayCommand(SaveSvg, () => !string.IsNullOrWhiteSpace(Payload));
         ReturnAutoCommand = new RelayCommand(ReturnAuto);
         UseAsTextCommand = new RelayCommand(UseSourceAsText, () => !string.IsNullOrWhiteSpace(SourceText));
         RepeatDetectionCommand = new RelayCommand(ReturnAuto, () => !string.IsNullOrWhiteSpace(SourceText));
-        ApplyPayloadCommand = new RelayCommand(ApplyPayloadDraft, () => !string.IsNullOrWhiteSpace(PayloadDraft));
+        ApplyPayloadCommand = new RelayCommand(ApplyPayloadDraft);
         ResetPayloadCommand = new RelayCommand(ResetPayloadDraft);
         VerifyPayloadCommand = new RelayCommand(VerifyPayloadDraft);
         ToggleViewModeCommand = new RelayCommand(ToggleViewMode);
@@ -296,6 +298,8 @@ public sealed class MainViewModel : ObservableObject
 
     public RelayCommand CopySourceCommand { get; }
     public RelayCommand CopyPayloadCommand { get; }
+    public RelayCommand PasteSourceCommand { get; }
+    public RelayCommand PastePayloadCommand { get; }
     public RelayCommand CopyPngCommand { get; }
     public RelayCommand SavePngCommand { get; }
     public RelayCommand SaveSvgCommand { get; }
@@ -332,6 +336,21 @@ public sealed class MainViewModel : ObservableObject
         SetPayloadFromBuilder(item.Payload);
         StatusMessage = "QR загружен из истории.";
         await Task.CompletedTask;
+    }
+
+    public void ApplyTemplatePayload(QrPayloadType type, string displayName, string payload)
+    {
+        _suppressSourceRebuild = true;
+        SourceText = displayName;
+        _suppressSourceRebuild = false;
+
+        IsManualType = true;
+        PayloadOverridden = true;
+        TypeBadge = "Вручную";
+        SelectTypeWithoutRebuild(type == QrPayloadType.Auto ? QrPayloadType.Text : type);
+        SetPayloadFromBuilder(payload);
+        PayloadOverridden = true;
+        StatusMessage = "Payload применен из шаблона.";
     }
 
     public void ApplySettingsChanged()
@@ -556,6 +575,34 @@ public sealed class MainViewModel : ObservableObject
         StatusMessage = "Payload скопирован.";
     }
 
+    private void PasteSource()
+    {
+        var text = GetClipboardText();
+        if (text is null)
+        {
+            return;
+        }
+
+        SourceText = text;
+        StatusMessage = "Исходный текст заменен из буфера обмена.";
+    }
+
+    private void PastePayload()
+    {
+        var text = GetClipboardText();
+        if (text is null)
+        {
+            return;
+        }
+
+        PayloadDraft = text;
+        Payload = text;
+        PayloadOverridden = true;
+        IsManualType = true;
+        TypeBadge = "Вручную";
+        StatusMessage = "Payload заменен из буфера обмена.";
+    }
+
     private void CopyPng()
     {
         if (QrImage is null)
@@ -621,7 +668,9 @@ public sealed class MainViewModel : ObservableObject
         PayloadOverridden = true;
         IsManualType = true;
         TypeBadge = "Вручную";
-        StatusMessage = "Payload применен вручную.";
+        StatusMessage = string.IsNullOrWhiteSpace(Payload)
+            ? "Payload очищен."
+            : "Payload применен вручную.";
     }
 
     private void ResetPayloadDraft()
@@ -645,7 +694,7 @@ public sealed class MainViewModel : ObservableObject
     private bool CanToggleCompactPayloadEdit()
     {
         return IsCompactPayloadEditing
-            ? !string.IsNullOrWhiteSpace(PayloadDraft)
+            ? true
             : !string.IsNullOrWhiteSpace(Payload);
     }
 
@@ -655,7 +704,7 @@ public sealed class MainViewModel : ObservableObject
         {
             PayloadDraft = Payload;
             IsCompactPayloadEditing = true;
-            StatusMessage = "Payload можно редактировать прямо в поле.";
+            StatusMessage = "Редактирование payload.";
             return;
         }
 
@@ -688,6 +737,8 @@ public sealed class MainViewModel : ObservableObject
     {
         CopySourceCommand.RaiseCanExecuteChanged();
         CopyPayloadCommand.RaiseCanExecuteChanged();
+        PasteSourceCommand.RaiseCanExecuteChanged();
+        PastePayloadCommand.RaiseCanExecuteChanged();
         CopyPngCommand.RaiseCanExecuteChanged();
         SavePngCommand.RaiseCanExecuteChanged();
         SaveSvgCommand.RaiseCanExecuteChanged();
@@ -696,5 +747,29 @@ public sealed class MainViewModel : ObservableObject
         ApplyPayloadCommand.RaiseCanExecuteChanged();
         ToggleCompactPayloadEditCommand.RaiseCanExecuteChanged();
         OpenQrZoomCommand.RaiseCanExecuteChanged();
+    }
+
+    private static bool CanPasteText()
+    {
+        try
+        {
+            return Clipboard.ContainsText();
+        }
+        catch (Exception)
+        {
+            return false;
+        }
+    }
+
+    private static string? GetClipboardText()
+    {
+        try
+        {
+            return Clipboard.ContainsText() ? Clipboard.GetText() : null;
+        }
+        catch (Exception)
+        {
+            return null;
+        }
     }
 }
