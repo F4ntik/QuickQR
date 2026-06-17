@@ -20,10 +20,13 @@ jobs:
       - name: Setup .NET
         uses: actions/setup-dotnet@v5
         with:
-          dotnet-version: 9.0.x
+          dotnet-version: 8.0.x
 
       - name: Restore
         run: dotnet restore
+
+      - name: Vulnerability scan
+        run: dotnet list QuickQR.sln package --vulnerable --include-transitive
 
       - name: Build
         run: dotnet build -c Release --no-restore

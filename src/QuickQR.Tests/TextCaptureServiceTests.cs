@@ -132,6 +132,124 @@ public sealed class TextCaptureServiceTests
         var keys = TextCaptureService.VirtualKeysForCaptureRelease(0x11);
 
         Assert.Equal(TextCaptureService.ModifierVirtualKeysForCapture.Count, keys.Count);
-        Assert.Single(keys.Where(key => key == 0x11));
+        Assert.Single(keys, key => key == 0x11);
+    }
+
+    [Fact]
+    public void ShouldAcceptCopiedText_rejects_marker_text_even_when_sequence_changes()
+    {
+        var accepted = TextCaptureService.ShouldAcceptCopiedText("marker", "marker", 10, 11);
+
+        Assert.False(accepted);
+    }
+
+    [Fact]
+    public void ShouldAcceptCopiedText_waits_when_clipboard_sequence_has_not_changed()
+    {
+        var accepted = TextCaptureService.ShouldAcceptCopiedText("marker", "old text", 10, 10);
+
+        Assert.False(accepted);
+    }
+
+    [Fact]
+    public void ShouldAcceptCopiedText_accepts_text_after_clipboard_sequence_changes()
+    {
+        var accepted = TextCaptureService.ShouldAcceptCopiedText("marker", "selected text", 10, 11);
+
+        Assert.True(accepted);
+    }
+
+    [Fact]
+    public void ShouldAcceptCopiedText_keeps_old_behavior_when_sequence_number_is_unavailable()
+    {
+        var accepted = TextCaptureService.ShouldAcceptCopiedText("marker", "selected text", 0, 0);
+
+        Assert.True(accepted);
+    }
+
+    [Fact]
+    public async Task WaitForCopiedTextAsync_returns_empty_after_timeout_when_clipboard_does_not_change()
+    {
+        var ticks = 0L;
+        var readCount = 0;
+
+        var result = await TextCaptureService.WaitForCopiedTextAsync(
+            "marker",
+            markerSequenceNumber: 10,
+            getTickCount: () => ticks,
+            getClipboardSequenceNumber: () => 10,
+            getClipboardTextAsync: _ =>
+            {
+                readCount++;
+                return Task.FromResult("old text");
+            },
+            delayAsync: (delay, _) =>
+            {
+                ticks += delay;
+                return Task.CompletedTask;
+            },
+            timeoutMilliseconds: 90,
+            pollIntervalMilliseconds: 30);
+
+        Assert.Equal(string.Empty, result);
+        Assert.Equal(3, readCount);
+    }
+
+    [Fact]
+    public async Task WaitForCopiedTextAsync_observes_cancellation()
+    {
+        using var cancellation = new CancellationTokenSource();
+        await cancellation.CancelAsync();
+
+        await Assert.ThrowsAsync<OperationCanceledException>(() =>
+            TextCaptureService.WaitForCopiedTextAsync(
+                "marker",
+                markerSequenceNumber: 10,
+                getTickCount: () => 0,
+                getClipboardSequenceNumber: () => 10,
+                getClipboardTextAsync: _ => Task.FromResult("old text"),
+                delayAsync: (_, _) => Task.CompletedTask,
+                timeoutMilliseconds: 90,
+                pollIntervalMilliseconds: 30,
+                cancellation.Token));
+    }
+
+    [Fact]
+    public async Task WaitForCaptureKeysReleasedAsync_stops_after_timeout_while_keys_remain_down()
+    {
+        var ticks = 0L;
+        var delayCount = 0;
+
+        await TextCaptureService.WaitForCaptureKeysReleasedAsync(
+            triggerVirtualKey: 0x51,
+            getTickCount: () => ticks,
+            isKeyDown: _ => true,
+            delayAsync: (delay, _) =>
+            {
+                delayCount++;
+                ticks += delay;
+                return Task.CompletedTask;
+            },
+            timeoutMilliseconds: 90,
+            pollIntervalMilliseconds: 30);
+
+        Assert.Equal(3, delayCount);
+    }
+
+    [Fact]
+    public async Task WaitForCaptureKeysReleasedAsync_observes_cancellation()
+    {
+        using var cancellation = new CancellationTokenSource();
+        await cancellation.CancelAsync();
+
+        await Assert.ThrowsAsync<TaskCanceledException>(() =>
+            TextCaptureService.WaitForCaptureKeysReleasedAsync(
+                triggerVirtualKey: 0x51,
+                getTickCount: () => 0,
+                isKeyDown: _ => true,
+                delayAsync: (_, token) => Task.Delay(1, token),
+                timeoutMilliseconds: 90,
+                pollIntervalMilliseconds: 30,
+                cancellation.Token));
     }
 }

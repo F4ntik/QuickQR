@@ -257,6 +257,14 @@
                             </StackPanel>
                         </Button>
                         <Button Style="{StaticResource DangerButton}"
+                                Click="DeleteButton_Click"
+                                Margin="0,0,8,0">
+                            <StackPanel Orientation="Horizontal">
+                                <TextBlock Text="&#xE74D;" Style="{StaticResource IconGlyph}" />
+                                <TextBlock Text="Удалить" />
+                            </StackPanel>
+                        </Button>
+                        <Button Style="{StaticResource DangerButton}"
                                 Click="ClearButton_Click"
                                 Margin="0,0,8,0">
                             <StackPanel Orientation="Horizontal">

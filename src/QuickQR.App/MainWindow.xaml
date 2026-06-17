@@ -290,6 +290,11 @@
                                 Content="&#xE81C;"
                                 Margin="0,0,4,0" />
                         <Button Style="{StaticResource HeaderIconButton}"
+                                Command="{Binding MarkCurrentQrPrivateCommand}"
+                                ToolTip="Не сохранять текущий QR в историю"
+                                Content="&#xE72E;"
+                                Margin="0,0,4,0" />
+                        <Button Style="{StaticResource HeaderIconButton}"
                                 Click="SettingsButton_Click"
                                 ToolTip="Настройки"
                                 Content="&#xE713;"

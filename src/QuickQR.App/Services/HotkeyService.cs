@@ -8,6 +8,9 @@ public sealed class HotkeyService : IDisposable
     private const int HotkeyId = 0x5152;
     private const int WmHotkey = 0x0312;
     private const uint ModNoRepeat = 0x4000;
+    private const int ErrorAccessDenied = 5;
+    private const int ErrorInvalidWindowHandle = 1400;
+    private const int ErrorHotkeyAlreadyRegistered = 1409;
 
     private HwndSource? _source;
     private IntPtr _handle;
@@ -35,10 +38,22 @@ public sealed class HotkeyService : IDisposable
         RegisteredVirtualKey = _registered ? gesture.VirtualKey : null;
         if (!_registered)
         {
-            error = "Горячая клавиша занята другим приложением.";
+            error = MapRegistrationError(Marshal.GetLastWin32Error());
         }
 
         return _registered;
+    }
+
+    internal static string MapRegistrationError(int errorCode)
+    {
+        return errorCode switch
+        {
+            ErrorHotkeyAlreadyRegistered => "Горячая клавиша уже занята другим приложением.",
+            ErrorInvalidWindowHandle => "Не удалось зарегистрировать горячую клавишу: окно приложения еще не готово.",
+            ErrorAccessDenied => "Не удалось зарегистрировать горячую клавишу: Windows отказала в доступе.",
+            0 => "Не удалось зарегистрировать горячую клавишу.",
+            _ => $"Не удалось зарегистрировать горячую клавишу. Код Win32: {errorCode}."
+        };
     }
 
     public void Dispose()
