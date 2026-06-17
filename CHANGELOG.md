@@ -4,6 +4,25 @@ All notable public changes to QuickQR are documented in this file.
 
 The project uses SemVer: `MAJOR.MINOR.PATCH`. Release tags use the `vX.Y.Z` format.
 
+## [0.3.0] - 2026-06-17
+
+### Added
+
+- Added a per-QR private action that keeps the current QR out of local history without changing global history settings.
+- Added deletion of a single selected history entry from the History window.
+- Added regression coverage for storage recovery, export write failures, hotkey diagnostics, clipboard sequence tracking, and capture timeout/cancellation paths.
+
+### Changed
+
+- Hardened settings and history persistence with atomic replacement, backup files, malformed JSON recovery, and safer concurrent history updates.
+- Improved selected-text capture polling by tracking clipboard sequence changes before accepting copied text.
+- Aligned CI and release workflows to the .NET 8 LTS SDK policy and added dependency vulnerability scanning.
+
+### Fixed
+
+- Export failures now report actionable PNG/SVG status messages instead of failing silently.
+- Hotkey registration failures now surface clearer messages for occupied hotkeys, invalid window handles, access denial, and unknown Win32 errors.
+
 ## [0.2.1] - 2026-06-15
 
 ### Fixed

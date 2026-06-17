@@ -237,11 +237,13 @@ public sealed class TextCaptureService
             originalClipboard = await GetClipboardDataObjectWithRetryAsync(cancellationToken).ConfigureAwait(true);
             marker = "__QuickQR_CAPTURE_MARKER_" + Guid.NewGuid().ToString("N") + "__";
             await SetClipboardTextWithRetryAsync(marker, cancellationToken).ConfigureAwait(true);
+            var markerSequenceNumber = GetClipboardSequenceNumber();
 
             await WaitForCaptureKeysReleasedAsync(triggerVirtualKey, cancellationToken).ConfigureAwait(true);
             var copyResult = await CaptureWithCopyShortcutsAsync(
                 foregroundWindow,
                 marker,
+                markerSequenceNumber,
                 copyStrategy,
                 cancellationToken).ConfigureAwait(true);
             var text = copyResult.Text;
@@ -281,6 +283,7 @@ public sealed class TextCaptureService
     private static async Task<CopyShortcutCaptureResult> CaptureWithCopyShortcutsAsync(
         IntPtr foregroundWindow,
         string marker,
+        uint markerSequenceNumber,
         ClipboardCopyStrategy copyStrategy,
         CancellationToken cancellationToken)
     {
@@ -299,6 +302,7 @@ public sealed class TextCaptureService
                 else
                 {
                     await SetClipboardTextWithRetryAsync(marker, cancellationToken).ConfigureAwait(true);
+                    markerSequenceNumber = GetClipboardSequenceNumber();
                 }
 
                 await FocusCaptureTargetAsync(foregroundWindow, cancellationToken).ConfigureAwait(true);
@@ -308,7 +312,7 @@ public sealed class TextCaptureService
                 }
 
                 anyShortcutSent = true;
-                var text = await WaitForCopiedTextAsync(marker, cancellationToken).ConfigureAwait(true);
+                var text = await WaitForCopiedTextAsync(marker, markerSequenceNumber, cancellationToken).ConfigureAwait(true);
                 if (!string.IsNullOrWhiteSpace(text))
                 {
                     return new CopyShortcutCaptureResult(text, anyShortcutSent);
@@ -332,16 +336,35 @@ public sealed class TextCaptureService
 
     private static async Task WaitForCaptureKeysReleasedAsync(ushort? triggerVirtualKey, CancellationToken cancellationToken)
     {
-        var started = Environment.TickCount64;
+        await WaitForCaptureKeysReleasedAsync(
+            triggerVirtualKey,
+            () => Environment.TickCount64,
+            IsKeyDown,
+            static (delay, token) => Task.Delay(delay, token),
+            ModifierReleaseTimeoutMilliseconds,
+            PollIntervalMilliseconds,
+            cancellationToken).ConfigureAwait(true);
+    }
+
+    internal static async Task WaitForCaptureKeysReleasedAsync(
+        ushort? triggerVirtualKey,
+        Func<long> getTickCount,
+        Func<ushort, bool> isKeyDown,
+        Func<int, CancellationToken, Task> delayAsync,
+        int timeoutMilliseconds,
+        int pollIntervalMilliseconds,
+        CancellationToken cancellationToken = default)
+    {
+        var started = getTickCount();
         var keysToWaitFor = VirtualKeysForCaptureRelease(triggerVirtualKey);
-        while (keysToWaitFor.Any(IsKeyDown))
+        while (keysToWaitFor.Any(isKeyDown))
         {
-            if (Environment.TickCount64 - started >= ModifierReleaseTimeoutMilliseconds)
+            if (getTickCount() - started >= timeoutMilliseconds)
             {
                 break;
             }
 
-            await Task.Delay(PollIntervalMilliseconds, cancellationToken).ConfigureAwait(true);
+            await delayAsync(pollIntervalMilliseconds, cancellationToken).ConfigureAwait(true);
         }
     }
 
@@ -432,22 +455,65 @@ public sealed class TextCaptureService
         }
     }
 
-    private static async Task<string> WaitForCopiedTextAsync(string marker, CancellationToken cancellationToken)
+    private static async Task<string> WaitForCopiedTextAsync(
+        string marker,
+        uint markerSequenceNumber,
+        CancellationToken cancellationToken)
     {
-        var started = Environment.TickCount64;
-        while (Environment.TickCount64 - started < CaptureTimeoutMilliseconds)
+        return await WaitForCopiedTextAsync(
+            marker,
+            markerSequenceNumber,
+            () => Environment.TickCount64,
+            GetClipboardSequenceNumber,
+            GetClipboardTextWithRetryAsync,
+            static (delay, token) => Task.Delay(delay, token),
+            CaptureTimeoutMilliseconds,
+            PollIntervalMilliseconds,
+            cancellationToken).ConfigureAwait(true);
+    }
+
+    internal static async Task<string> WaitForCopiedTextAsync(
+        string marker,
+        uint markerSequenceNumber,
+        Func<long> getTickCount,
+        Func<uint> getClipboardSequenceNumber,
+        Func<CancellationToken, Task<string>> getClipboardTextAsync,
+        Func<int, CancellationToken, Task> delayAsync,
+        int timeoutMilliseconds,
+        int pollIntervalMilliseconds,
+        CancellationToken cancellationToken = default)
+    {
+        var started = getTickCount();
+        while (getTickCount() - started < timeoutMilliseconds)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            var text = await GetClipboardTextWithRetryAsync(cancellationToken).ConfigureAwait(true);
-            if (!string.Equals(text, marker, StringComparison.Ordinal))
+            var currentSequenceNumber = getClipboardSequenceNumber();
+            var text = await getClipboardTextAsync(cancellationToken).ConfigureAwait(true);
+            if (ShouldAcceptCopiedText(marker, text, markerSequenceNumber, currentSequenceNumber))
             {
                 return text;
             }
 
-            await Task.Delay(PollIntervalMilliseconds, cancellationToken).ConfigureAwait(true);
+            await delayAsync(pollIntervalMilliseconds, cancellationToken).ConfigureAwait(true);
         }
 
         return string.Empty;
+    }
+
+    internal static bool ShouldAcceptCopiedText(
+        string marker,
+        string text,
+        uint markerSequenceNumber,
+        uint currentSequenceNumber)
+    {
+        if (string.Equals(text, marker, StringComparison.Ordinal))
+        {
+            return false;
+        }
+
+        return markerSequenceNumber == 0 ||
+               currentSequenceNumber == 0 ||
+               currentSequenceNumber != markerSequenceNumber;
     }
 
     private static async Task<IDataObject?> GetClipboardDataObjectWithRetryAsync(CancellationToken cancellationToken)
@@ -764,6 +830,9 @@ public sealed class TextCaptureService
 
     [DllImport("user32.dll")]
     private static extern short GetAsyncKeyState(ushort virtualKey);
+
+    [DllImport("user32.dll")]
+    private static extern uint GetClipboardSequenceNumber();
 
     [DllImport("user32.dll", SetLastError = true)]
     private static extern uint SendInput(uint numberOfInputs, INPUT[] inputs, int sizeOfInputStructure);

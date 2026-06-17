@@ -45,4 +45,15 @@ public sealed class HotkeyGestureTests
         Assert.NotNull(gesture);
         Assert.Equal("Ctrl+Alt+K", gesture.DisplayText);
     }
+
+    [Theory]
+    [InlineData(1409, "Горячая клавиша уже занята другим приложением.")]
+    [InlineData(1400, "Не удалось зарегистрировать горячую клавишу: окно приложения еще не готово.")]
+    [InlineData(5, "Не удалось зарегистрировать горячую клавишу: Windows отказала в доступе.")]
+    [InlineData(0, "Не удалось зарегистрировать горячую клавишу.")]
+    [InlineData(12345, "Не удалось зарегистрировать горячую клавишу. Код Win32: 12345.")]
+    public void MapRegistrationError_returns_actionable_message(int errorCode, string expected)
+    {
+        Assert.Equal(expected, HotkeyService.MapRegistrationError(errorCode));
+    }
 }

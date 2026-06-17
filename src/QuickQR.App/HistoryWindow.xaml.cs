@@ -56,6 +56,23 @@ public partial class HistoryWindow : Window
         _items.Clear();
     }
 
+    private async void DeleteButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (HistoryList.SelectedItem is not QrHistoryItem item)
+        {
+            System.Windows.MessageBox.Show(this, "Выберите запись истории.", "QuickQR", MessageBoxButton.OK, MessageBoxImage.Information);
+            return;
+        }
+
+        if (System.Windows.MessageBox.Show(this, "Удалить выбранную запись?", "QuickQR", MessageBoxButton.YesNo, MessageBoxImage.Question) != MessageBoxResult.Yes)
+        {
+            return;
+        }
+
+        await _repository.DeleteAsync(item.Id).ConfigureAwait(true);
+        _items.Remove(item);
+    }
+
     private void CloseButton_Click(object sender, RoutedEventArgs e)
     {
         Close();

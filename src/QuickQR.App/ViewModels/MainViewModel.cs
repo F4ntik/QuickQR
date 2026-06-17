@@ -1,5 +1,6 @@
 using System.Collections.ObjectModel;
 using System.IO;
+using System.Security;
 using System.Windows;
 using System.Windows.Media.Imaging;
 using Microsoft.Win32;
@@ -40,6 +41,7 @@ public sealed class MainViewModel : ObservableObject
     private bool _isQrZoomOpen;
     private bool _suppressSourceRebuild;
     private bool _suppressPayloadOverride;
+    private string? _privateHistoryPayload;
     private byte[] _currentPngBytes = [];
     private CancellationTokenSource? _historyDebounce;
 
@@ -97,6 +99,7 @@ public sealed class MainViewModel : ObservableObject
         SetSelectedTypeCommand = new RelayCommand(SetSelectedType);
         OpenQrZoomCommand = new RelayCommand(OpenQrZoom, () => QrImage is not null);
         CloseQrZoomCommand = new RelayCommand(CloseQrZoom);
+        MarkCurrentQrPrivateCommand = new RelayCommand(MarkCurrentQrPrivate, () => !string.IsNullOrWhiteSpace(Payload));
 
         StatusMessage = "Введите текст или нажмите Ctrl+Shift+Q.";
         RaiseCommandStates();
@@ -284,6 +287,9 @@ public sealed class MainViewModel : ObservableObject
         private set => SetProperty(ref _isQrZoomOpen, value);
     }
 
+    public bool IsCurrentQrPrivate => !string.IsNullOrWhiteSpace(Payload) &&
+                                      string.Equals(Payload, _privateHistoryPayload, StringComparison.Ordinal);
+
     public byte[] CurrentPngBytes
     {
         get => _currentPngBytes;
@@ -314,6 +320,7 @@ public sealed class MainViewModel : ObservableObject
     public RelayCommand SetSelectedTypeCommand { get; }
     public RelayCommand OpenQrZoomCommand { get; }
     public RelayCommand CloseQrZoomCommand { get; }
+    public RelayCommand MarkCurrentQrPrivateCommand { get; }
 
     public void ApplySourceText(string text)
     {
@@ -437,6 +444,8 @@ public sealed class MainViewModel : ObservableObject
 
         if (string.IsNullOrWhiteSpace(Payload))
         {
+            _privateHistoryPayload = null;
+            OnPropertyChanged(nameof(IsCurrentQrPrivate));
             QrImage = null;
             CurrentPngBytes = [];
             return;
@@ -444,10 +453,25 @@ public sealed class MainViewModel : ObservableObject
 
         try
         {
+            var wasPrivate = IsCurrentQrPrivate;
+            if (!string.Equals(Payload, _privateHistoryPayload, StringComparison.Ordinal))
+            {
+                _privateHistoryPayload = null;
+            }
+
             var bytes = _qrGenerator.GeneratePng(Payload, _settings.ErrorCorrectionLevel);
             CurrentPngBytes = bytes;
             QrImage = CreateBitmap(bytes);
-            ScheduleHistorySave();
+            OnPropertyChanged(nameof(IsCurrentQrPrivate));
+
+            if (wasPrivate || IsCurrentQrPrivate)
+            {
+                CancelPendingHistorySave();
+            }
+            else
+            {
+                ScheduleHistorySave();
+            }
         }
         catch (Exception ex)
         {
@@ -459,7 +483,7 @@ public sealed class MainViewModel : ObservableObject
 
     private async Task SaveHistorySnapshotAsync()
     {
-        if (!_settings.SaveHistory || string.IsNullOrWhiteSpace(Payload))
+        if (!_settings.SaveHistory || string.IsNullOrWhiteSpace(Payload) || IsCurrentQrPrivate)
         {
             return;
         }
@@ -501,8 +525,7 @@ public sealed class MainViewModel : ObservableObject
 
     private void ScheduleHistorySave()
     {
-        _historyDebounce?.Cancel();
-        _historyDebounce?.Dispose();
+        CancelPendingHistorySave();
         _historyDebounce = new CancellationTokenSource();
         var token = _historyDebounce.Token;
 
@@ -517,6 +540,13 @@ public sealed class MainViewModel : ObservableObject
             {
             }
         }, token);
+    }
+
+    private void CancelPendingHistorySave()
+    {
+        _historyDebounce?.Cancel();
+        _historyDebounce?.Dispose();
+        _historyDebounce = null;
     }
 
     private static string BuildDisplayName(QrPayloadType type, string source)
@@ -622,8 +652,8 @@ public sealed class MainViewModel : ObservableObject
             return;
         }
 
-        File.WriteAllBytes(path, CurrentPngBytes);
-        StatusMessage = "PNG сохранен.";
+        TryWritePng(path, CurrentPngBytes, out var statusMessage);
+        StatusMessage = statusMessage;
     }
 
     private void SaveSvg()
@@ -635,8 +665,46 @@ public sealed class MainViewModel : ObservableObject
         }
 
         var svg = _qrGenerator.GenerateSvg(Payload, _settings.ErrorCorrectionLevel);
-        File.WriteAllText(path, svg);
-        StatusMessage = "SVG сохранен.";
+        TryWriteSvg(path, svg, out var statusMessage);
+        StatusMessage = statusMessage;
+    }
+
+    internal static bool TryWritePng(string path, byte[] pngBytes, out string statusMessage)
+    {
+        try
+        {
+            File.WriteAllBytes(path, pngBytes);
+            statusMessage = "PNG сохранен.";
+            return true;
+        }
+        catch (Exception ex) when (IsExportWriteException(ex))
+        {
+            statusMessage = "Не удалось сохранить PNG. Проверьте доступ к папке и свободное место.";
+            return false;
+        }
+    }
+
+    internal static bool TryWriteSvg(string path, string svg, out string statusMessage)
+    {
+        try
+        {
+            File.WriteAllText(path, svg);
+            statusMessage = "SVG сохранен.";
+            return true;
+        }
+        catch (Exception ex) when (IsExportWriteException(ex))
+        {
+            statusMessage = "Не удалось сохранить SVG. Проверьте доступ к папке и свободное место.";
+            return false;
+        }
+    }
+
+    private static bool IsExportWriteException(Exception ex)
+    {
+        return ex is IOException
+            or UnauthorizedAccessException
+            or SecurityException
+            or NotSupportedException;
     }
 
     private static string? ShowSaveDialog(string filter, string fileName)
@@ -733,6 +801,20 @@ public sealed class MainViewModel : ObservableObject
         IsQrZoomOpen = false;
     }
 
+    private void MarkCurrentQrPrivate()
+    {
+        if (string.IsNullOrWhiteSpace(Payload))
+        {
+            return;
+        }
+
+        _privateHistoryPayload = Payload;
+        CancelPendingHistorySave();
+        OnPropertyChanged(nameof(IsCurrentQrPrivate));
+        StatusMessage = "Этот QR не будет сохранен в историю.";
+        RaiseCommandStates();
+    }
+
     private void RaiseCommandStates()
     {
         CopySourceCommand.RaiseCanExecuteChanged();
@@ -747,6 +829,7 @@ public sealed class MainViewModel : ObservableObject
         ApplyPayloadCommand.RaiseCanExecuteChanged();
         ToggleCompactPayloadEditCommand.RaiseCanExecuteChanged();
         OpenQrZoomCommand.RaiseCanExecuteChanged();
+        MarkCurrentQrPrivateCommand.RaiseCanExecuteChanged();
     }
 
     private static bool CanPasteText()

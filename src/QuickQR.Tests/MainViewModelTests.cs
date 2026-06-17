@@ -147,9 +147,71 @@ public sealed class MainViewModelTests
         });
     }
 
-    private static MainViewModel CreateViewModel()
+    [Fact]
+    public async Task Mark_current_qr_private_skips_only_current_history_save()
     {
-        var settings = new AppSettings
+        var paths = new AppDataPaths(Path.Combine(Path.GetTempPath(), "QuickQR.Tests", Guid.NewGuid().ToString("N")));
+        var repository = new HistoryRepository(new JsonStorageService(), paths);
+        var viewModel = CreateViewModel(
+            new AppSettings
+            {
+                SaveHistory = true,
+                MaxHistoryItems = 10
+            },
+            repository);
+
+        viewModel.ApplySourceText("private note");
+        viewModel.MarkCurrentQrPrivateCommand.Execute(null);
+        await Task.Delay(700);
+
+        var history = await repository.LoadAsync();
+        Assert.Empty(history);
+        Assert.True(viewModel.IsCurrentQrPrivate);
+        Assert.Equal("Этот QR не будет сохранен в историю.", viewModel.StatusMessage);
+
+        viewModel.ApplySourceText("public note");
+        await Task.Delay(700);
+
+        history = await repository.LoadAsync();
+        var item = Assert.Single(history);
+        Assert.Equal("public note", item.Payload);
+        Assert.False(viewModel.IsCurrentQrPrivate);
+    }
+
+    [Fact]
+    public void Clearing_payload_resets_current_private_marker()
+    {
+        var viewModel = CreateViewModel();
+
+        viewModel.ApplySourceText("private note");
+        viewModel.MarkCurrentQrPrivateCommand.Execute(null);
+
+        Assert.True(viewModel.IsCurrentQrPrivate);
+
+        viewModel.Payload = string.Empty;
+
+        Assert.False(viewModel.IsCurrentQrPrivate);
+
+        viewModel.Payload = "private note";
+
+        Assert.False(viewModel.IsCurrentQrPrivate);
+    }
+
+    [Fact]
+    public void Mark_current_qr_private_command_requires_payload()
+    {
+        var viewModel = CreateViewModel();
+
+        Assert.False(viewModel.MarkCurrentQrPrivateCommand.CanExecute(null));
+
+        viewModel.ApplySourceText("hello");
+
+        Assert.True(viewModel.MarkCurrentQrPrivateCommand.CanExecute(null));
+    }
+
+    private static MainViewModel CreateViewModel(AppSettings? settings = null, HistoryRepository? historyRepository = null)
+    {
+        settings ??= new AppSettings
         {
             SaveHistory = false
         };
@@ -159,7 +221,7 @@ public sealed class MainViewModelTests
             new QrPayloadBuilder(),
             new QrGeneratorService(),
             new QrReadabilityService(),
-            new HistoryRepository(
+            historyRepository ?? new HistoryRepository(
                 new JsonStorageService(),
                 new AppDataPaths(Path.Combine(Path.GetTempPath(), "QuickQR.Tests", Guid.NewGuid().ToString("N")))),
             new SensitiveDataDetector(),

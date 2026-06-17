@@ -38,11 +38,13 @@ Selected text capture is best-effort. Some elevated, protected, terminal, browse
 For development:
 
 - Windows 10 or Windows 11
-- .NET SDK 9.x
+- .NET SDK 8.x LTS
 
 For running a framework-dependent debug build:
 
 - .NET Desktop Runtime 8
+
+CI and release workflows pin the .NET SDK to `8.0.x` to match the `net8.0-windows` target framework. CI also runs `dotnet list QuickQR.sln package --vulnerable --include-transitive` after restore.
 
 Release builds are published as a self-contained Windows x64 executable.
 
