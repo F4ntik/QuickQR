@@ -35,6 +35,7 @@ public sealed record TextCaptureResult(string Text, TextCaptureMethod Method, st
 
 public sealed class TextCaptureService
 {
+    private readonly UiAutomationSingleFlight _uiAutomationSingleFlight = new();
     private const int CaptureTimeoutMilliseconds = 900;
     private const int UiAutomationTimeoutMilliseconds = 350;
     private const int PollIntervalMilliseconds = 45;
@@ -103,9 +104,17 @@ public sealed class TextCaptureService
             cancellationToken).ConfigureAwait(true);
     }
 
-    private static async Task<string> TryCaptureSelectedTextWithUiAutomationAsync(
+    private Task<string> TryCaptureSelectedTextWithUiAutomationAsync(
         IntPtr foregroundWindow,
         CancellationToken cancellationToken)
+    {
+        return _uiAutomationSingleFlight.TryRunAsync(
+            () => StartUiAutomationCapture(foregroundWindow),
+            TimeSpan.FromMilliseconds(UiAutomationTimeoutMilliseconds),
+            cancellationToken);
+    }
+
+    private static Task<string> StartUiAutomationCapture(IntPtr foregroundWindow)
     {
         var completion = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
         var thread = new Thread(() =>
@@ -125,16 +134,7 @@ public sealed class TextCaptureService
         };
         thread.SetApartmentState(ApartmentState.STA);
         thread.Start();
-
-        var timeoutTask = Task.Delay(UiAutomationTimeoutMilliseconds, cancellationToken);
-        var completedTask = await Task.WhenAny(completion.Task, timeoutTask).ConfigureAwait(true);
-        if (completedTask == completion.Task)
-        {
-            return await completion.Task.ConfigureAwait(true);
-        }
-
-        cancellationToken.ThrowIfCancellationRequested();
-        return string.Empty;
+        return completion.Task;
     }
 
     private static string TryCaptureSelectedTextWithUiAutomation(IntPtr foregroundWindow)
@@ -230,6 +230,8 @@ public sealed class TextCaptureService
     {
         IDataObject? originalClipboard = null;
         string? marker = null;
+        var markerWritten = false;
+        var retainCapturedClipboard = false;
 
         try
         {
@@ -237,6 +239,7 @@ public sealed class TextCaptureService
             originalClipboard = await GetClipboardDataObjectWithRetryAsync(cancellationToken).ConfigureAwait(true);
             marker = "__QuickQR_CAPTURE_MARKER_" + Guid.NewGuid().ToString("N") + "__";
             await SetClipboardTextWithRetryAsync(marker, cancellationToken).ConfigureAwait(true);
+            markerWritten = true;
             var markerSequenceNumber = GetClipboardSequenceNumber();
 
             await WaitForCaptureKeysReleasedAsync(triggerVirtualKey, cancellationToken).ConfigureAwait(true);
@@ -248,14 +251,7 @@ public sealed class TextCaptureService
                 cancellationToken).ConfigureAwait(true);
             var text = copyResult.Text;
 
-            if (restoreClipboard && originalClipboard is not null)
-            {
-                await SetClipboardDataObjectWithRetryAsync(originalClipboard, cancellationToken).ConfigureAwait(true);
-            }
-            else if (string.IsNullOrWhiteSpace(text) && originalClipboard is not null)
-            {
-                await SetClipboardDataObjectWithRetryAsync(originalClipboard, cancellationToken).ConfigureAwait(true);
-            }
+            retainCapturedClipboard = !restoreClipboard && !string.IsNullOrWhiteSpace(text);
 
             return string.IsNullOrWhiteSpace(text)
                 ? TextCaptureResult.Empty(
@@ -270,13 +266,18 @@ public sealed class TextCaptureService
         }
         catch (COMException)
         {
-            await RestoreClipboardAfterFailureAsync(originalClipboard, cancellationToken).ConfigureAwait(true);
             return TextCaptureResult.Empty("Буфер обмена временно недоступен. Повторите попытку.");
         }
         catch (ExternalException)
         {
-            await RestoreClipboardAfterFailureAsync(originalClipboard, cancellationToken).ConfigureAwait(true);
             return TextCaptureResult.Empty("Буфер обмена временно недоступен. Повторите попытку.");
+        }
+        finally
+        {
+            if (markerWritten && !retainCapturedClipboard)
+            {
+                await RestoreClipboardAfterFailureAsync(originalClipboard).ConfigureAwait(true);
+            }
         }
     }
 
@@ -538,16 +539,18 @@ public sealed class TextCaptureService
         await RetryClipboardActionAsync(() => Clipboard.SetDataObject(dataObject, true), cancellationToken).ConfigureAwait(true);
     }
 
-    private static async Task RestoreClipboardAfterFailureAsync(IDataObject? originalClipboard, CancellationToken cancellationToken)
+    private static async Task RestoreClipboardAfterFailureAsync(IDataObject? originalClipboard)
     {
-        if (originalClipboard is null)
-        {
-            return;
-        }
-
         try
         {
-            await SetClipboardDataObjectWithRetryAsync(originalClipboard, cancellationToken).ConfigureAwait(true);
+            if (originalClipboard is null)
+            {
+                await RetryClipboardActionAsync(Clipboard.Clear, CancellationToken.None).ConfigureAwait(true);
+            }
+            else
+            {
+                await SetClipboardDataObjectWithRetryAsync(originalClipboard, CancellationToken.None).ConfigureAwait(true);
+            }
         }
         catch (COMException)
         {
