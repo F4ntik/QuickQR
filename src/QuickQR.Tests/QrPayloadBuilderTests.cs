@@ -31,6 +31,21 @@ public sealed class QrPayloadBuilderTests
         Assert.Equal("tel:+79991234567", payload);
     }
 
+    [Theory]
+    [InlineData("0612345678")]
+    [InlineData("0201234567")]
+    [InlineData("123456789012345")]
+    public void Build_DoesNotInventCountryCode_ForAmbiguousLocalPhone(string source)
+    {
+        var payload = _builder.Build(new QrPayloadRequest
+        {
+            Type = QrPayloadType.Phone,
+            SourceText = source
+        });
+
+        Assert.Equal(source, payload);
+    }
+
     [Fact]
     public void Build_ReturnsMailtoPayload_ForEmail()
     {

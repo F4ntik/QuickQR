@@ -58,4 +58,16 @@ public sealed class QrTypeDetectorTests
         Assert.Equal(QrPayloadType.Text, result.Type);
         Assert.True(result.IsAmbiguous);
     }
+
+    [Theory]
+    [InlineData("0612345678")]
+    [InlineData("0201234567")]
+    [InlineData("123456789012345")]
+    public void Detect_DoesNotClassifyAmbiguousLocalNumber_AsPhone(string input)
+    {
+        var result = _detector.Detect(input);
+
+        Assert.Equal(QrPayloadType.Text, result.Type);
+        Assert.True(result.IsAmbiguous);
+    }
 }

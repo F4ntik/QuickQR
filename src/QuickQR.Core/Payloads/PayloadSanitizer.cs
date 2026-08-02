@@ -34,13 +34,9 @@ public static partial class PayloadSanitizer
         {
             normalized = cleaned;
         }
-        else if (!cleaned.StartsWith('+') && digits.Length is >= 10 and <= 15)
-        {
-            normalized = "+" + digits;
-        }
-
         var isValid = normalized.StartsWith('+') && normalized[1..].Length is >= 10 and <= 15 && normalized[1..].All(char.IsDigit);
-        var isAmbiguous = !isValid && digits.Length is >= 7 and < 10 && digits.All(char.IsDigit);
+        var isAmbiguous = !isValid && !cleaned.StartsWith('+') &&
+                          digits.Length > 0 && digits.All(char.IsDigit);
 
         return new PhoneNormalizationResult
         {
