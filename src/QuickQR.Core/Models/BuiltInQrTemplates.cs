@@ -74,8 +74,8 @@ public static class BuiltInQrTemplates
             [
                 Choice("provider", "Провайдер", ["Google Maps", "Apple Maps"], "Google Maps"),
                 Choice("mode", "Режим", ["Search", "Directions"], "Search"),
-                Field("query", "Поиск", "Dam Square, Amsterdam"),
-                Field("destination", "Пункт назначения", "Dam Square, Amsterdam")
+                Field("query", "Поиск", "Dam Square, Amsterdam", defaultValue: "Dam Square, Amsterdam"),
+                Field("destination", "Пункт назначения", "Dam Square, Amsterdam", defaultValue: "Dam Square, Amsterdam")
             ]
         },
         new()
@@ -128,7 +128,7 @@ public static class BuiltInQrTemplates
             Warning = "Slack app_redirect использует IDs, а не отображаемые имена.",
             Fields =
             [
-                Field("team", "Team ID", "T123"),
+                Field("team", "Team ID", "T123", defaultValue: "T123"),
                 Field("channel", "Channel ID", "C456"),
                 Field("user", "User ID", "U789", isAdvanced: true),
                 Field("app", "App ID", "A123", isAdvanced: true)
@@ -146,7 +146,7 @@ public static class BuiltInQrTemplates
             Fields =
             [
                 Choice("mode", "Режим", ["Chat", "Meeting", "Link"], "Chat"),
-                Field("users", "Users", "user@example.com"),
+                Field("users", "Users", "user@example.com", defaultValue: "user@example.com"),
                 Field("message", "Сообщение", "Hello Teams", kind: QrTemplateFieldKind.Multiline),
                 Field("subject", "Тема встречи", "Demo", isAdvanced: true),
                 Field("content", "Описание встречи", "QR review", kind: QrTemplateFieldKind.Multiline, isAdvanced: true),
@@ -235,6 +235,11 @@ public static class BuiltInQrTemplates
         bool isRequired = false,
         bool isAdvanced = false)
     {
+        if (isRequired && string.IsNullOrWhiteSpace(defaultValue))
+        {
+            defaultValue = placeholder;
+        }
+
         return new QrTemplateFieldDefinition
         {
             Key = key,

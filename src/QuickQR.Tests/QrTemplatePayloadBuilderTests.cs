@@ -8,6 +8,64 @@ public sealed class QrTemplatePayloadBuilderTests
     private readonly QrTemplatePayloadBuilder _builder = new();
 
     [Fact]
+    public void Validate_reports_phone_field_for_an_ambiguous_number()
+    {
+        var errors = _builder.Validate(new QrTemplateBuildRequest
+        {
+            TemplateId = "phone",
+            Fields = new(StringComparer.OrdinalIgnoreCase) { ["phone"] = "0612345678" }
+        });
+
+        Assert.Contains(errors, error => error.FieldKey == "phone");
+    }
+
+    [Fact]
+    public void Validate_requires_destination_for_maps_directions()
+    {
+        var errors = _builder.Validate(new QrTemplateBuildRequest
+        {
+            TemplateId = "maps",
+            Fields = new(StringComparer.OrdinalIgnoreCase)
+            {
+                ["provider"] = "Google Maps",
+                ["mode"] = "Directions",
+                ["query"] = "Amsterdam",
+                ["destination"] = "  "
+            }
+        });
+
+        Assert.Contains(errors, error => error.FieldKey == "destination");
+    }
+
+    [Fact]
+    public void Validate_rejects_unknown_choice_and_invalid_custom_scheme()
+    {
+        var mapsErrors = _builder.Validate(new QrTemplateBuildRequest
+        {
+            TemplateId = "maps",
+            Fields = new(StringComparer.OrdinalIgnoreCase)
+            {
+                ["provider"] = "Google Maps",
+                ["mode"] = "DirectionsX",
+                ["query"] = "Amsterdam"
+            }
+        });
+        var appLinkErrors = _builder.Validate(new QrTemplateBuildRequest
+        {
+            TemplateId = "app-link",
+            Fields = new(StringComparer.OrdinalIgnoreCase)
+            {
+                ["domain"] = "example.com",
+                ["token"] = "abc",
+                ["customScheme"] = "not a uri"
+            }
+        });
+
+        Assert.Contains(mapsErrors, error => error.FieldKey == "mode");
+        Assert.Contains(appLinkErrors, error => error.FieldKey == "customScheme");
+    }
+
+    [Fact]
     public void Catalog_contains_practical_research_template_set()
     {
         var ids = BuiltInQrTemplates.All.Select(template => template.Id).ToHashSet(StringComparer.Ordinal);
@@ -40,6 +98,27 @@ public sealed class QrTemplatePayloadBuilderTests
 
         Assert.Equal(QrPayloadType.Url, result.Type);
         Assert.Equal("https://example.com/open?token=ABC%20123", result.Payload);
+    }
+
+    [Fact]
+    public void Build_uses_custom_scheme_when_provided()
+    {
+        var result = Build("app-link", new()
+        {
+            ["domain"] = "example.com",
+            ["token"] = "ABC 123",
+            ["customScheme"] = "myapp://open?token={token}"
+        });
+
+        Assert.Equal("myapp://open?token=ABC%20123", result.Payload);
+    }
+
+    [Fact]
+    public void Build_rejects_missing_required_template_field()
+    {
+        var exception = Assert.Throws<QrTemplateValidationException>(() => Build("phone", new()));
+
+        Assert.Contains(exception.Errors, error => error.FieldKey == "phone");
     }
 
     [Fact]

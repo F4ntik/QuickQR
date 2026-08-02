@@ -5,6 +5,7 @@ namespace QuickQR.App.ViewModels;
 public sealed class TemplateFieldViewModel : ObservableObject
 {
     private string _value;
+    private string _validationError = string.Empty;
 
     public TemplateFieldViewModel(QrTemplateFieldDefinition definition)
     {
@@ -24,6 +25,12 @@ public sealed class TemplateFieldViewModel : ObservableObject
     public bool IsMultiline => Definition.Kind == QrTemplateFieldKind.Multiline;
     public bool IsChoice => Definition.Kind == QrTemplateFieldKind.Choice;
     public bool IsBoolean => Definition.Kind == QrTemplateFieldKind.Boolean;
+
+    public string ValidationError
+    {
+        get => _validationError;
+        set => SetProperty(ref _validationError, value);
+    }
 
     public string Value
     {

@@ -6,13 +6,14 @@ namespace QuickQR.Tests;
 public sealed class TemplateConstructorViewModelTests
 {
     [Fact]
-    public void Constructor_selects_first_category_template_and_builds_preview()
+    public void Constructor_selects_first_category_template_and_validates_preview()
     {
         var viewModel = new TemplateConstructorViewModel(new QrTemplatePayloadBuilder());
 
         Assert.NotEmpty(viewModel.Categories);
         Assert.NotNull(viewModel.SelectedTemplate);
         Assert.NotEmpty(viewModel.Fields);
+        Assert.True(viewModel.CanApply);
         Assert.False(string.IsNullOrWhiteSpace(viewModel.PayloadPreview));
     }
 
@@ -39,7 +40,37 @@ public sealed class TemplateConstructorViewModelTests
 
         viewModel.ResetFields();
 
-        Assert.Equal(string.Empty, query.Value);
+        Assert.Equal("Dam Square, Amsterdam", query.Value);
         Assert.DoesNotContain("Berlin", viewModel.PayloadPreview);
+    }
+
+    [Fact]
+    public void Reset_restores_an_applyable_state_for_required_fields()
+    {
+        var viewModel = new TemplateConstructorViewModel(new QrTemplatePayloadBuilder());
+        viewModel.SelectTemplate("app-link");
+        viewModel.Fields.Single(field => field.Key == "domain").Value = "https://example.org";
+        viewModel.Fields.Single(field => field.Key == "token").Value = "token-123";
+
+        Assert.True(viewModel.CanApply);
+
+        viewModel.ResetFields();
+
+        Assert.True(viewModel.CanApply);
+    }
+
+    [Fact]
+    public void Reset_restores_an_applyable_state_for_every_built_in_template()
+    {
+        var viewModel = new TemplateConstructorViewModel(new QrTemplatePayloadBuilder());
+
+        foreach (var template in QuickQR.Core.Models.BuiltInQrTemplates.All)
+        {
+            viewModel.SelectTemplate(template.Id);
+            viewModel.ResetFields();
+
+            Assert.True(viewModel.CanApply, template.Id);
+            Assert.False(string.IsNullOrWhiteSpace(viewModel.PayloadPreview), template.Id);
+        }
     }
 }

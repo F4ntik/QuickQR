@@ -176,6 +176,10 @@
                 <CheckBox Content="{Binding Placeholder}"
                           IsChecked="{Binding BoolValue, UpdateSourceTrigger=PropertyChanged}"
                           Style="{StaticResource FieldBooleanVisibility}" />
+                <TextBlock Text="{Binding ValidationError}"
+                           Foreground="{DynamicResource ErrorBrush}"
+                           FontSize="11"
+                           TextWrapping="Wrap" />
             </StackPanel>
         </DataTemplate>
     </Window.Resources>
@@ -407,6 +411,7 @@
                         </Button>
                         <Button Style="{StaticResource PrimaryButton}"
                                 Click="ApplyButton_Click"
+                                IsEnabled="{Binding CanApply}"
                                 Margin="0,0,8,0">
                             <StackPanel Orientation="Horizontal">
                                 <TextBlock Text="&#xE8FB;" Style="{StaticResource IconGlyph}" />

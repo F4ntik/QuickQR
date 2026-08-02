@@ -1,5 +1,6 @@
 using System.Windows;
 using System.Windows.Input;
+using QuickQR.App.Services;
 using QuickQR.App.ViewModels;
 using QuickQR.Core.Payloads;
 
@@ -9,6 +10,7 @@ public partial class TemplatesWindow : Window
 {
     private readonly MainViewModel _mainViewModel;
     private readonly TemplateConstructorViewModel _viewModel;
+    private readonly ClipboardAccessService _clipboardAccess = new();
 
     public TemplatesWindow(MainViewModel mainViewModel)
     {
@@ -34,11 +36,12 @@ public partial class TemplatesWindow : Window
         }
     }
 
-    private void CopyButton_Click(object sender, RoutedEventArgs e)
+    private async void CopyButton_Click(object sender, RoutedEventArgs e)
     {
         if (!string.IsNullOrWhiteSpace(_viewModel.PayloadPreview))
         {
-            System.Windows.Clipboard.SetText(_viewModel.PayloadPreview);
+            var result = await _clipboardAccess.TrySetTextAsync(_viewModel.PayloadPreview).ConfigureAwait(true);
+            _viewModel.SetClipboardStatus(result);
         }
     }
 

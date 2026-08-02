@@ -1,5 +1,6 @@
 using System.Collections.ObjectModel;
 using System.ComponentModel;
+using QuickQR.App.Services;
 using QuickQR.Core.Models;
 using QuickQR.Core.Payloads;
 
@@ -96,8 +97,15 @@ public sealed class TemplateConstructorViewModel : ObservableObject
     public QrTemplateBuildResult Apply()
     {
         RebuildPreview();
-        return CurrentResult ?? throw new InvalidOperationException("Шаблон не выбран.");
+        return CurrentResult ?? throw new InvalidOperationException(StatusMessage);
     }
+
+    public void SetClipboardStatus(ClipboardAccessResult<bool> result)
+    {
+        StatusMessage = result.Succeeded ? "Payload скопирован." : result.ErrorMessage!;
+    }
+
+    public bool CanApply => CurrentResult is not null;
 
     private void RefreshTemplates()
     {
@@ -146,7 +154,13 @@ public sealed class TemplateConstructorViewModel : ObservableObject
             CurrentResult = null;
             PayloadPreview = string.Empty;
             StatusMessage = "Шаблон не выбран.";
+            OnPropertyChanged(nameof(CanApply));
             return;
+        }
+
+        foreach (var field in Fields)
+        {
+            field.ValidationError = string.Empty;
         }
 
         try
@@ -161,11 +175,30 @@ public sealed class TemplateConstructorViewModel : ObservableObject
                 ? SelectedTemplate.Reliability
                 : SelectedTemplate.Reliability + ". " + CurrentResult.Warning;
         }
+        catch (QrTemplateValidationException ex)
+        {
+            CurrentResult = null;
+            PayloadPreview = string.Empty;
+            foreach (var error in ex.Errors)
+            {
+                var field = Fields.FirstOrDefault(item => item.Key.Equals(error.FieldKey, StringComparison.OrdinalIgnoreCase));
+                if (field is not null)
+                {
+                    field.ValidationError = error.Message;
+                }
+            }
+
+            StatusMessage = ex.Message;
+        }
         catch (Exception ex)
         {
             CurrentResult = null;
             PayloadPreview = string.Empty;
             StatusMessage = ex.Message;
+        }
+        finally
+        {
+            OnPropertyChanged(nameof(CanApply));
         }
     }
 }

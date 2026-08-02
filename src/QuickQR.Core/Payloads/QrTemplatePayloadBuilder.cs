@@ -13,6 +13,12 @@ public sealed class QrTemplatePayloadBuilder
 
         var template = BuiltInQrTemplates.Find(request.TemplateId)
             ?? throw new ArgumentException("Unknown QR template: " + request.TemplateId, nameof(request));
+        var validationErrors = Validate(request);
+        if (validationErrors.Count > 0)
+        {
+            throw new QrTemplateValidationException(validationErrors);
+        }
+
         var payload = template.Id switch
         {
             "app-link" => BuildAppLink(request.Fields),
@@ -41,6 +47,216 @@ public sealed class QrTemplatePayloadBuilder
         };
     }
 
+    public IReadOnlyList<QrTemplateValidationError> Validate(QrTemplateBuildRequest request)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+
+        var template = BuiltInQrTemplates.Find(request.TemplateId);
+        if (template is null)
+        {
+            return [new("template", "Неизвестный QR-шаблон.")];
+        }
+
+        var errors = new List<QrTemplateValidationError>();
+        foreach (var field in template.Fields.Where(field => field.IsRequired))
+        {
+            if ((!request.Fields.TryGetValue(field.Key, out var value) || string.IsNullOrWhiteSpace(value)) &&
+                string.IsNullOrWhiteSpace(field.DefaultValue))
+            {
+                errors.Add(new QrTemplateValidationError(field.Key, $"Заполните поле «{field.Label}»."));
+            }
+        }
+
+        foreach (var field in template.Fields.Where(field => field.Kind == QrTemplateFieldKind.Choice))
+        {
+            var value = Field(request.Fields, field.Key, field.DefaultValue);
+            if (!field.Options.Contains(value, StringComparer.OrdinalIgnoreCase))
+            {
+                errors.Add(new QrTemplateValidationError(field.Key, "Выберите допустимое значение."));
+            }
+        }
+
+        switch (template.Id)
+        {
+            case "app-link":
+                RequireHttpUrl(errors, request.Fields, "domain", "Укажите корректный HTTP/HTTPS домен.");
+                RequireAbsoluteUriWhenProvided(errors, request.Fields, "customScheme", "Укажите корректный custom URI.");
+                break;
+            case "phone":
+            case "sms":
+            case "whatsapp":
+                RequireInternationalPhone(errors, request.Fields, "phone");
+                break;
+            case "email":
+                RequireEmail(errors, request.Fields, "email");
+                break;
+            case "maps":
+                var mode = Field(request.Fields, "mode", "Search");
+                RequireValue(errors, request.Fields, mode.Equals("Directions", StringComparison.OrdinalIgnoreCase) ? "destination" : "query");
+                break;
+            case "telegram-profile":
+                RequireValueAfterAt(errors, request.Fields, "target");
+                break;
+            case "telegram-bot":
+                RequireValueAfterAt(errors, request.Fields, "bot");
+                break;
+            case "cloud-link":
+                RequireHttpUrl(errors, request.Fields, "url", "Укажите абсолютную HTTP/HTTPS ссылку.");
+                break;
+            case "wifi":
+                RequireValue(errors, request.Fields, "ssid");
+                var security = Field(request.Fields, "security", "WPA");
+                if (!new[] { "WPA", "WEP", "nopass" }.Contains(security, StringComparer.OrdinalIgnoreCase))
+                {
+                    errors.Add(new QrTemplateValidationError("security", "Выберите WPA, WEP или nopass."));
+                }
+                break;
+            case "vcard":
+                RequireValue(errors, request.Fields, "name");
+                break;
+            case "calendar":
+                RequireValue(errors, request.Fields, "summary");
+                ValidateCalendarDates(errors, request.Fields);
+                break;
+            case "slack":
+                if (new[] { "team", "channel", "user", "app" }.All(key => string.IsNullOrWhiteSpace(Field(request.Fields, key))))
+                {
+                    errors.Add(new QrTemplateValidationError("team", "Укажите хотя бы один Slack ID."));
+                }
+                break;
+            case "teams":
+                ValidateTeams(errors, request.Fields);
+                break;
+        }
+
+        return errors;
+    }
+
+    private static void RequireValue(
+        ICollection<QrTemplateValidationError> errors,
+        IReadOnlyDictionary<string, string> fields,
+        string key)
+    {
+        if (string.IsNullOrWhiteSpace(Field(fields, key)))
+        {
+            errors.Add(new QrTemplateValidationError(key, "Заполните обязательное поле."));
+        }
+    }
+
+    private static void RequireValueAfterAt(
+        ICollection<QrTemplateValidationError> errors,
+        IReadOnlyDictionary<string, string> fields,
+        string key)
+    {
+        if (string.IsNullOrWhiteSpace(Field(fields, key).Trim().TrimStart('@')))
+        {
+            errors.Add(new QrTemplateValidationError(key, "Укажите username."));
+        }
+    }
+
+    private static void RequireInternationalPhone(
+        ICollection<QrTemplateValidationError> errors,
+        IReadOnlyDictionary<string, string> fields,
+        string key)
+    {
+        if (!PayloadSanitizer.NormalizePhone(Field(fields, key)).IsValid)
+        {
+            errors.Add(new QrTemplateValidationError(key, "Укажите международный номер или поддерживаемый российский формат."));
+        }
+    }
+
+    private static void RequireEmail(
+        ICollection<QrTemplateValidationError> errors,
+        IReadOnlyDictionary<string, string> fields,
+        string key)
+    {
+        var value = Field(fields, key).Trim();
+        if (string.IsNullOrWhiteSpace(value) || value.Count(character => character == '@') != 1 ||
+            value.StartsWith('@') || value.EndsWith('@') || !value[(value.IndexOf('@') + 1)..].Contains('.'))
+        {
+            errors.Add(new QrTemplateValidationError(key, "Укажите корректный email."));
+        }
+    }
+
+    private static void RequireHttpUrl(
+        ICollection<QrTemplateValidationError> errors,
+        IReadOnlyDictionary<string, string> fields,
+        string key,
+        string message)
+    {
+        var value = Field(fields, key).Trim();
+        if (!Uri.TryCreate(value.Contains("://", StringComparison.Ordinal) ? value : "https://" + value, UriKind.Absolute, out var uri) ||
+            (uri.Scheme != Uri.UriSchemeHttp && uri.Scheme != Uri.UriSchemeHttps) || string.IsNullOrWhiteSpace(uri.Host))
+        {
+            errors.Add(new QrTemplateValidationError(key, message));
+        }
+    }
+
+    private static void RequireAbsoluteUriWhenProvided(
+        ICollection<QrTemplateValidationError> errors,
+        IReadOnlyDictionary<string, string> fields,
+        string key,
+        string message)
+    {
+        var value = Field(fields, key).Trim();
+        if (!string.IsNullOrWhiteSpace(value) &&
+            (!Uri.TryCreate(value, UriKind.Absolute, out var uri) || string.IsNullOrWhiteSpace(uri.Scheme)))
+        {
+            errors.Add(new QrTemplateValidationError(key, message));
+        }
+    }
+
+    private static void ValidateCalendarDates(
+        ICollection<QrTemplateValidationError> errors,
+        IReadOnlyDictionary<string, string> fields)
+    {
+        var startsAt = Field(fields, "startsAt");
+        var endsAt = Field(fields, "endsAt");
+        if (!TryParseCalendarDate(startsAt, out var start))
+        {
+            errors.Add(new QrTemplateValidationError("startsAt", "Укажите корректное время начала."));
+        }
+
+        if (!TryParseCalendarDate(endsAt, out var end))
+        {
+            errors.Add(new QrTemplateValidationError("endsAt", "Укажите корректное время окончания."));
+        }
+        else if (TryParseCalendarDate(startsAt, out start) && end <= start)
+        {
+            errors.Add(new QrTemplateValidationError("endsAt", "Время окончания должно быть позже начала."));
+        }
+    }
+
+    private static bool TryParseCalendarDate(string value, out DateTimeOffset result)
+    {
+        return DateTimeOffset.TryParseExact(
+                   value.Trim(),
+                   ["yyyyMMdd'T'HHmmss'Z'", "yyyyMMdd'T'HHmmssK"],
+                   CultureInfo.InvariantCulture,
+                   DateTimeStyles.AssumeUniversal,
+                   out result) ||
+               DateTimeOffset.TryParse(value, CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out result);
+    }
+
+    private static void ValidateTeams(
+        ICollection<QrTemplateValidationError> errors,
+        IReadOnlyDictionary<string, string> fields)
+    {
+        var mode = Field(fields, "mode", "Chat");
+        if (mode.Equals("Link", StringComparison.OrdinalIgnoreCase))
+        {
+            RequireHttpUrl(errors, fields, "url", "Укажите абсолютную Teams ссылку.");
+        }
+        else if (mode.Equals("Meeting", StringComparison.OrdinalIgnoreCase))
+        {
+            RequireValue(errors, fields, "subject");
+        }
+        else
+        {
+            RequireValue(errors, fields, "users");
+        }
+    }
+
     private static QrPayloadRequest Request(
         QrPayloadType type,
         Dictionary<string, string> fields,
@@ -59,6 +275,12 @@ public sealed class QrTemplatePayloadBuilder
         var domain = Field(fields, "domain").Trim();
         var path = Field(fields, "path", "open").Trim().Trim('/');
         var token = Field(fields, "token").Trim();
+        var customScheme = Field(fields, "customScheme").Trim();
+        if (!string.IsNullOrWhiteSpace(customScheme))
+        {
+            return customScheme.Replace("{token}", Uri.EscapeDataString(token), StringComparison.Ordinal);
+        }
+
         var baseUrl = PayloadSanitizer.NormalizeUrl(string.IsNullOrWhiteSpace(path) ? domain : domain + "/" + path);
 
         return AppendQuery(baseUrl, [("token", token)]);
