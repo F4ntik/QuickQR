@@ -134,6 +134,7 @@ public sealed class TextCaptureService
         };
         thread.SetApartmentState(ApartmentState.STA);
         thread.Start();
+
         return completion.Task;
     }
 
@@ -228,30 +229,54 @@ public sealed class TextCaptureService
         ushort? triggerVirtualKey,
         CancellationToken cancellationToken)
     {
-        IDataObject? originalClipboard = null;
-        string? marker = null;
-        var markerWritten = false;
-        var retainCapturedClipboard = false;
-
         try
         {
             var copyStrategy = SelectClipboardCopyStrategy(foregroundProcessName);
-            originalClipboard = await GetClipboardDataObjectWithRetryAsync(cancellationToken).ConfigureAwait(true);
-            marker = "__QuickQR_CAPTURE_MARKER_" + Guid.NewGuid().ToString("N") + "__";
-            await SetClipboardTextWithRetryAsync(marker, cancellationToken).ConfigureAwait(true);
-            markerWritten = true;
-            var markerSequenceNumber = GetClipboardSequenceNumber();
-
-            await WaitForCaptureKeysReleasedAsync(triggerVirtualKey, cancellationToken).ConfigureAwait(true);
-            var copyResult = await CaptureWithCopyShortcutsAsync(
-                foregroundWindow,
-                marker,
-                markerSequenceNumber,
-                copyStrategy,
+            uint markerSequenceNumber = 0;
+            string? ownedClipboardText = null;
+            var execution = await ClipboardCaptureTransaction.ExecuteAsync(
+                restoreClipboard,
+                GetClipboardSnapshotWithRetryAsync,
+                async (marker, token) =>
+                {
+                    try
+                    {
+                        await SetClipboardTextWithRetryAsync(marker, token).ConfigureAwait(true);
+                    }
+                    finally
+                    {
+                        ownedClipboardText = marker;
+                        markerSequenceNumber = GetClipboardSequenceNumber();
+                    }
+                },
+                (data, token) => SetClipboardDataObjectWithRetryAsync((IDataObject)data, token),
+                ClearClipboardWithRetryAsync,
+                (marker, token) => IsClipboardOwnedAsync(
+                    marker,
+                    markerSequenceNumber,
+                    ownedClipboardText,
+                    token),
+                async (marker, token) =>
+                {
+                    var sequenceNumber = markerSequenceNumber;
+                    await WaitForCaptureKeysReleasedAsync(triggerVirtualKey, token).ConfigureAwait(true);
+                    return await CaptureWithCopyShortcutsAsync(
+                        foregroundWindow,
+                        marker,
+                        sequenceNumber,
+                        copyStrategy,
+                        token,
+                        (text, sequence) =>
+                        {
+                            ownedClipboardText = text;
+                            markerSequenceNumber = sequence;
+                        }).ConfigureAwait(true);
+                },
+                result => !string.IsNullOrWhiteSpace(result.Text),
                 cancellationToken).ConfigureAwait(true);
-            var text = copyResult.Text;
 
-            retainCapturedClipboard = !restoreClipboard && !string.IsNullOrWhiteSpace(text);
+            var copyResult = execution.Value;
+            var text = copyResult.Text;
 
             return string.IsNullOrWhiteSpace(text)
                 ? TextCaptureResult.Empty(
@@ -264,6 +289,10 @@ public sealed class TextCaptureService
                         ? TextCaptureMethod.TerminalClipboardFallback
                         : TextCaptureMethod.ClipboardFallback);
         }
+        catch (ClipboardSnapshotUnavailableException)
+        {
+            return TextCaptureResult.Empty("Буфер обмена временно недоступен. Повторите попытку.");
+        }
         catch (COMException)
         {
             return TextCaptureResult.Empty("Буфер обмена временно недоступен. Повторите попытку.");
@@ -272,13 +301,6 @@ public sealed class TextCaptureService
         {
             return TextCaptureResult.Empty("Буфер обмена временно недоступен. Повторите попытку.");
         }
-        finally
-        {
-            if (markerWritten && !retainCapturedClipboard)
-            {
-                await RestoreClipboardAfterFailureAsync(originalClipboard).ConfigureAwait(true);
-            }
-        }
     }
 
     private static async Task<CopyShortcutCaptureResult> CaptureWithCopyShortcutsAsync(
@@ -286,7 +308,8 @@ public sealed class TextCaptureService
         string marker,
         uint markerSequenceNumber,
         ClipboardCopyStrategy copyStrategy,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        Action<string, uint>? onClipboardStateChanged = null)
     {
         var shortcutSequences = CopyShortcutSequencesForStrategy(copyStrategy);
         var isFirstAttempt = true;
@@ -304,6 +327,7 @@ public sealed class TextCaptureService
                 {
                     await SetClipboardTextWithRetryAsync(marker, cancellationToken).ConfigureAwait(true);
                     markerSequenceNumber = GetClipboardSequenceNumber();
+                    onClipboardStateChanged?.Invoke(marker, markerSequenceNumber);
                 }
 
                 await FocusCaptureTargetAsync(foregroundWindow, cancellationToken).ConfigureAwait(true);
@@ -316,6 +340,7 @@ public sealed class TextCaptureService
                 var text = await WaitForCopiedTextAsync(marker, markerSequenceNumber, cancellationToken).ConfigureAwait(true);
                 if (!string.IsNullOrWhiteSpace(text))
                 {
+                    onClipboardStateChanged?.Invoke(text, GetClipboardSequenceNumber());
                     return new CopyShortcutCaptureResult(text, anyShortcutSent);
                 }
             }
@@ -522,6 +547,25 @@ public sealed class TextCaptureService
         return await RetryClipboardOperationAsync(() => Clipboard.GetDataObject(), cancellationToken).ConfigureAwait(true);
     }
 
+    private static async Task<ClipboardSnapshot> GetClipboardSnapshotWithRetryAsync(CancellationToken cancellationToken)
+    {
+        try
+        {
+            var dataObject = await GetClipboardDataObjectWithRetryAsync(cancellationToken).ConfigureAwait(true);
+            return dataObject is null
+                ? ClipboardSnapshot.Empty()
+                : ClipboardSnapshot.DataObject(dataObject);
+        }
+        catch (COMException)
+        {
+            return ClipboardSnapshot.Unavailable();
+        }
+        catch (ExternalException)
+        {
+            return ClipboardSnapshot.Unavailable();
+        }
+    }
+
     private static async Task<string> GetClipboardTextWithRetryAsync(CancellationToken cancellationToken)
     {
         return await RetryClipboardOperationAsync(
@@ -539,24 +583,45 @@ public sealed class TextCaptureService
         await RetryClipboardActionAsync(() => Clipboard.SetDataObject(dataObject, true), cancellationToken).ConfigureAwait(true);
     }
 
-    private static async Task RestoreClipboardAfterFailureAsync(IDataObject? originalClipboard)
+    private static async Task ClearClipboardWithRetryAsync(CancellationToken cancellationToken)
     {
+        await RetryClipboardActionAsync(Clipboard.Clear, cancellationToken).ConfigureAwait(true);
+    }
+
+    private static Task<bool> IsClipboardOwnedAsync(
+        string marker,
+        uint markerSequenceNumber,
+        string? expectedClipboardText,
+        CancellationToken cancellationToken)
+    {
+        _ = cancellationToken;
+        var currentSequenceNumber = GetClipboardSequenceNumber();
+        if (markerSequenceNumber != 0 && currentSequenceNumber == markerSequenceNumber)
+        {
+            return Task.FromResult(true);
+        }
+
+        if (markerSequenceNumber != 0 && currentSequenceNumber != 0)
+        {
+            return Task.FromResult(false);
+        }
+
+        // If the sequence API is unavailable, compare the value we last wrote
+        // instead. This still preserves a competing writer with a different
+        // value while keeping marker cleanup fail-closed.
         try
         {
-            if (originalClipboard is null)
-            {
-                await RetryClipboardActionAsync(Clipboard.Clear, CancellationToken.None).ConfigureAwait(true);
-            }
-            else
-            {
-                await SetClipboardDataObjectWithRetryAsync(originalClipboard, CancellationToken.None).ConfigureAwait(true);
-            }
+            var currentText = Clipboard.ContainsText() ? Clipboard.GetText() : string.Empty;
+            return Task.FromResult(expectedClipboardText is not null &&
+                                   string.Equals(currentText, expectedClipboardText, StringComparison.Ordinal));
         }
         catch (COMException)
         {
+            return Task.FromResult(false);
         }
         catch (ExternalException)
         {
+            return Task.FromResult(false);
         }
     }
 
