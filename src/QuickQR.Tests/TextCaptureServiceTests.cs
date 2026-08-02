@@ -252,4 +252,18 @@ public sealed class TextCaptureServiceTests
                 pollIntervalMilliseconds: 30,
                 cancellation.Token));
     }
+
+    [Fact]
+    public void BuildClipboardCaptureResult_does_not_report_success_when_cleanup_failed()
+    {
+        var result = TextCaptureService.BuildClipboardCaptureResult(
+            new CopyShortcutCaptureResult("selected", true),
+            ClipboardCopyStrategy.Standard,
+            new InvalidOperationException("restore failed"));
+
+        Assert.True(result.HasText);
+        Assert.Equal(TextCaptureMethod.None, result.Method);
+        Assert.NotNull(result.ErrorMessage);
+        Assert.NotEqual(TextCaptureMethod.ClipboardFallback, result.Method);
+    }
 }

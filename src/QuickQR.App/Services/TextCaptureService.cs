@@ -276,18 +276,7 @@ public sealed class TextCaptureService
                 cancellationToken).ConfigureAwait(true);
 
             var copyResult = execution.Value;
-            var text = copyResult.Text;
-
-            return string.IsNullOrWhiteSpace(text)
-                ? TextCaptureResult.Empty(
-                    copyResult.AnyShortcutSent
-                        ? null
-                        : "Windows не разрешил QuickQR отправить команду копирования в это приложение.")
-                : TextCaptureResult.Success(
-                    text,
-                    copyStrategy == ClipboardCopyStrategy.Terminal
-                        ? TextCaptureMethod.TerminalClipboardFallback
-                        : TextCaptureMethod.ClipboardFallback);
+            return BuildClipboardCaptureResult(copyResult, copyStrategy, execution.CleanupException);
         }
         catch (ClipboardSnapshotUnavailableException)
         {
@@ -301,6 +290,31 @@ public sealed class TextCaptureService
         {
             return TextCaptureResult.Empty("Буфер обмена временно недоступен. Повторите попытку.");
         }
+    }
+
+    internal static TextCaptureResult BuildClipboardCaptureResult(
+        CopyShortcutCaptureResult copyResult,
+        ClipboardCopyStrategy copyStrategy,
+        Exception? cleanupException)
+    {
+        if (cleanupException is not null)
+        {
+            var message = string.IsNullOrWhiteSpace(copyResult.Text)
+                ? "Не удалось получить выделенный текст; буфер обмена не удалось полностью восстановить."
+                : "Текст получен, но буфер обмена не удалось полностью восстановить.";
+            return new TextCaptureResult(copyResult.Text, TextCaptureMethod.None, message);
+        }
+
+        return string.IsNullOrWhiteSpace(copyResult.Text)
+            ? TextCaptureResult.Empty(
+                copyResult.AnyShortcutSent
+                    ? null
+                    : "Windows не разрешил QuickQR отправить команду копирования в это приложение.")
+            : TextCaptureResult.Success(
+                copyResult.Text,
+                copyStrategy == ClipboardCopyStrategy.Terminal
+                    ? TextCaptureMethod.TerminalClipboardFallback
+                    : TextCaptureMethod.ClipboardFallback);
     }
 
     private static async Task<CopyShortcutCaptureResult> CaptureWithCopyShortcutsAsync(

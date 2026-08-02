@@ -319,6 +319,47 @@ public sealed class ClipboardCaptureTransactionTests
         Assert.Equal("original", clipboard.Value);
     }
 
+    [Fact]
+    public async Task Cleanup_rechecks_ownership_before_clear_fallback()
+    {
+        var clipboard = new FakeClipboard("original");
+        var ownershipChecks = 0;
+
+        var execution = await ClipboardCaptureTransaction.ExecuteAsync(
+            restoreClipboard: false,
+            snapshotAsync: _ => Task.FromResult(ClipboardSnapshot.DataObject(clipboard.Value!)),
+            setMarkerAsync: (marker, _) =>
+            {
+                clipboard.Value = marker;
+                return Task.CompletedTask;
+            },
+            restoreAsync: (_, token) =>
+            {
+                Assert.False(token.IsCancellationRequested);
+                clipboard.Value = "newer writer value";
+                return Task.FromException(new InvalidOperationException("restore failed"));
+            },
+            clearAsync: token =>
+            {
+                Assert.False(token.IsCancellationRequested);
+                clipboard.Value = null;
+                return Task.CompletedTask;
+            },
+            isClipboardOwnedAsync: (_, token) =>
+            {
+                Assert.False(token.IsCancellationRequested);
+                ownershipChecks++;
+                return Task.FromResult(ownershipChecks == 1);
+            },
+            captureAsync: (_, _) => Task.FromResult(string.Empty),
+            isSuccessful: text => !string.IsNullOrWhiteSpace(text),
+            markerFactory: () => "marker");
+
+        Assert.IsType<InvalidOperationException>(execution.CleanupException);
+        Assert.Equal(2, ownershipChecks);
+        Assert.Equal("newer writer value", clipboard.Value);
+    }
+
     private sealed class FakeClipboard(string? value = null)
     {
         public string? Value { get; set; } = value;

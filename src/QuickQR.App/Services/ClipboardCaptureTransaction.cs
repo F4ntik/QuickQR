@@ -139,8 +139,24 @@ internal static class ClipboardCaptureTransaction
         }
         catch (Exception cleanupFailure)
         {
-            // If restoring the original object fails, a best-effort clear at
-            // least prevents the private marker from becoming the final value.
+            // Re-check ownership immediately before the clear fallback. A
+            // competing writer may have replaced the clipboard while the
+            // restore attempt was in flight; never erase that newer value.
+            bool clipboardIsStillOwned;
+            try
+            {
+                clipboardIsStillOwned = await isClipboardOwnedAsync(marker, CancellationToken.None).ConfigureAwait(true);
+            }
+            catch
+            {
+                return cleanupFailure;
+            }
+
+            if (!clipboardIsStillOwned)
+            {
+                return cleanupFailure;
+            }
+
             try
             {
                 await clearAsync(CancellationToken.None).ConfigureAwait(true);
