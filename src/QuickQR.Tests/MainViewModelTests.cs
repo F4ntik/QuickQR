@@ -113,10 +113,11 @@ public sealed class MainViewModelTests
             viewModel.ApplySourceText("old");
             Clipboard.SetText("https://example.com/new");
 
-            var command = Assert.IsType<RelayCommand>(
+            var command = Assert.IsType<AsyncRelayCommand>(
                 typeof(MainViewModel).GetProperty("PasteSourceCommand")?.GetValue(viewModel));
 
             command.Execute(null);
+            command.ExecutionTask?.GetAwaiter().GetResult();
 
             Assert.Equal("https://example.com/new", viewModel.SourceText);
             Assert.Equal("https://example.com/new", viewModel.Payload);
@@ -133,10 +134,11 @@ public sealed class MainViewModelTests
             viewModel.ApplySourceText("old");
             Clipboard.SetText("manual payload");
 
-            var command = Assert.IsType<RelayCommand>(
+            var command = Assert.IsType<AsyncRelayCommand>(
                 typeof(MainViewModel).GetProperty("PastePayloadCommand")?.GetValue(viewModel));
 
             command.Execute(null);
+            command.ExecutionTask?.GetAwaiter().GetResult();
 
             Assert.Equal("manual payload", viewModel.Payload);
             Assert.Equal("manual payload", viewModel.PayloadDraft);
@@ -161,8 +163,10 @@ public sealed class MainViewModelTests
             repository);
 
         viewModel.ApplySourceText("private note");
+        var pendingPrivateSave = viewModel.PendingHistorySaveTask;
         viewModel.MarkCurrentQrPrivateCommand.Execute(null);
-        await Task.Delay(700);
+        await viewModel.MarkCurrentQrPrivateCommand.ExecutionTask!;
+        await pendingPrivateSave;
 
         var history = await repository.LoadAsync();
         Assert.Empty(history);
@@ -170,12 +174,159 @@ public sealed class MainViewModelTests
         Assert.Equal("Этот QR не будет сохранен в историю.", viewModel.StatusMessage);
 
         viewModel.ApplySourceText("public note");
-        await Task.Delay(700);
+        await viewModel.PendingHistorySaveTask;
 
         history = await repository.LoadAsync();
         var item = Assert.Single(history);
         Assert.Equal("public note", item.Payload);
         Assert.False(viewModel.IsCurrentQrPrivate);
+    }
+
+    [Fact]
+    public async Task Mark_current_qr_private_removes_item_that_was_already_saved()
+    {
+        var paths = new AppDataPaths(Path.Combine(Path.GetTempPath(), "QuickQR.Tests", Guid.NewGuid().ToString("N")));
+        var repository = new HistoryRepository(new JsonStorageService(), paths);
+        var viewModel = CreateViewModel(
+            new AppSettings
+            {
+                SaveHistory = true,
+                MaxHistoryItems = 10,
+                DoNotSaveSensitiveData = false,
+                DoNotSaveWifiPasswords = false
+            },
+            repository);
+
+        viewModel.ApplySourceText("already saved secret");
+        await viewModel.PendingHistorySaveTask;
+        Assert.Single(await repository.LoadAsync());
+
+        viewModel.MarkCurrentQrPrivateCommand.Execute(null);
+        await viewModel.MarkCurrentQrPrivateCommand.ExecutionTask!;
+
+        Assert.Empty(await repository.LoadAsync());
+        Assert.True(viewModel.IsCurrentQrPrivate);
+    }
+
+    [Fact]
+    public async Task Wifi_password_masking_respects_escaped_semicolons()
+    {
+        var paths = new AppDataPaths(Path.Combine(Path.GetTempPath(), "QuickQR.Tests", Guid.NewGuid().ToString("N")));
+        var repository = new HistoryRepository(new JsonStorageService(), paths);
+        var viewModel = CreateViewModel(
+            new AppSettings
+            {
+                SaveHistory = true,
+                MaxHistoryItems = 10,
+                DoNotSaveSensitiveData = false,
+                DoNotSaveWifiPasswords = true
+            },
+            repository);
+
+        viewModel.ApplySourceText("WIFI:T:WPA;S:Office;P:abc\\;def;;");
+        viewModel.SelectedTypeOption = viewModel.TypeOptions.Single(option => option.Type == QrPayloadType.Wifi);
+        viewModel.Payload = "WIFI:T:WPA;S:Office;P:abc\\;def;;";
+        await viewModel.PendingHistorySaveTask;
+
+        var item = Assert.Single(await repository.LoadAsync());
+        Assert.Equal("WIFI:T:WPA;S:Office;P:******;;", item.Payload);
+        Assert.DoesNotContain("def", item.Payload, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Wifi_history_uses_privacy_policy_from_the_generation_snapshot()
+    {
+        var paths = new AppDataPaths(Path.Combine(Path.GetTempPath(), "QuickQR.Tests", Guid.NewGuid().ToString("N")));
+        var repository = new HistoryRepository(new JsonStorageService(), paths);
+        var settings = new AppSettings
+        {
+            SaveHistory = true,
+            MaxHistoryItems = 10,
+            DoNotSaveSensitiveData = false,
+            DoNotSaveWifiPasswords = true
+        };
+        var viewModel = CreateViewModel(settings, repository);
+
+        viewModel.ApplySourceText("WIFI:T:WPA;S:Office;P:secret;;");
+        viewModel.SelectedTypeOption = viewModel.TypeOptions.Single(option => option.Type == QrPayloadType.Wifi);
+        viewModel.Payload = "WIFI:T:WPA;S:Office;P:secret;;";
+        settings.DoNotSaveWifiPasswords = false;
+        await viewModel.PendingHistorySaveTask;
+
+        var item = Assert.Single(await repository.LoadAsync());
+        Assert.DoesNotContain("secret", item.Payload, StringComparison.Ordinal);
+        Assert.Equal(string.Empty, item.SourceText);
+    }
+
+    [Fact]
+    public async Task Malformed_wifi_payload_with_password_is_not_saved_when_password_privacy_is_enabled()
+    {
+        var paths = new AppDataPaths(Path.Combine(Path.GetTempPath(), "QuickQR.Tests", Guid.NewGuid().ToString("N")));
+        var repository = new HistoryRepository(new JsonStorageService(), paths);
+        var viewModel = CreateViewModel(
+            new AppSettings { SaveHistory = true, DoNotSaveWifiPasswords = true },
+            repository);
+
+        viewModel.ApplySourceText("WIFI:T:WPA;S:Office;P:secret");
+        viewModel.SelectedTypeOption = viewModel.TypeOptions.Single(option => option.Type == QrPayloadType.Wifi);
+        viewModel.Payload = "WIFI:T:WPA;S:Office;P:secret";
+        await viewModel.PendingHistorySaveTask;
+
+        Assert.Empty(await repository.LoadAsync());
+    }
+
+    [Fact]
+    public async Task History_debounce_does_not_save_payload_when_newer_qr_generation_fails()
+    {
+        var paths = new AppDataPaths(Path.Combine(Path.GetTempPath(), "QuickQR.Tests", Guid.NewGuid().ToString("N")));
+        var repository = new HistoryRepository(new JsonStorageService(), paths);
+        var viewModel = CreateViewModel(
+            new AppSettings
+            {
+                SaveHistory = true,
+                MaxHistoryItems = 10,
+                DoNotSaveSensitiveData = false,
+                DoNotSaveWifiPasswords = false
+            },
+            repository);
+
+        viewModel.ApplySourceText("small payload");
+        viewModel.ApplySourceText(new string('x', 10_000));
+        await viewModel.PendingHistorySaveTask;
+
+        Assert.Empty(await repository.LoadAsync());
+        Assert.Null(viewModel.QrImage);
+        Assert.Empty(viewModel.CurrentPngBytes);
+        Assert.StartsWith("Не удалось создать QR:", viewModel.StatusMessage, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Oversized_payload_disables_svg_export_and_preserves_generation_error()
+    {
+        var viewModel = CreateViewModel();
+
+        viewModel.ApplySourceText(new string('x', 10_000));
+
+        Assert.Null(viewModel.QrImage);
+        Assert.Empty(viewModel.CurrentPngBytes);
+        Assert.False(viewModel.SaveSvgCommand.CanExecute(null));
+        Assert.StartsWith("Не удалось создать QR:", viewModel.StatusMessage, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Automatic_error_correction_change_regenerates_current_qr()
+    {
+        var settings = new AppSettings { SaveHistory = false, ErrorCorrectionLevel = "M" };
+        var viewModel = CreateViewModel(settings);
+
+        viewModel.ApplySourceText("error correction refresh");
+        var before = viewModel.CurrentPngBytes.ToArray();
+
+        settings.ErrorCorrectionLevel = "H";
+        viewModel.ApplySettingsChanged();
+
+        Assert.NotEmpty(viewModel.CurrentPngBytes);
+        Assert.False(before.SequenceEqual(viewModel.CurrentPngBytes));
     }
 
     [Fact]

@@ -23,6 +23,7 @@ public sealed class MainViewModel : ObservableObject
     private readonly HistoryRepository _historyRepository;
     private readonly SensitiveDataDetector _sensitiveDataDetector;
     private readonly AppSettings _settings;
+    private readonly ClipboardAccessService _clipboardAccess;
     private readonly QrTypeOption _autoOption;
     private readonly QrTypeOption _textOption;
     private QrTypeOption _selectedTypeOption;
@@ -44,6 +45,8 @@ public sealed class MainViewModel : ObservableObject
     private string? _privateHistoryPayload;
     private byte[] _currentPngBytes = [];
     private CancellationTokenSource? _historyDebounce;
+    private Task _pendingHistorySave = Task.CompletedTask;
+    private long _historyVersion;
 
     public MainViewModel(
         QrTypeDetector detector,
@@ -52,7 +55,8 @@ public sealed class MainViewModel : ObservableObject
         QrReadabilityService readabilityService,
         HistoryRepository historyRepository,
         SensitiveDataDetector sensitiveDataDetector,
-        AppSettings settings)
+        AppSettings settings,
+        ClipboardAccessService? clipboardAccess = null)
     {
         _detector = detector;
         _payloadBuilder = payloadBuilder;
@@ -61,6 +65,7 @@ public sealed class MainViewModel : ObservableObject
         _historyRepository = historyRepository;
         _sensitiveDataDetector = sensitiveDataDetector;
         _settings = settings;
+        _clipboardAccess = clipboardAccess ?? new ClipboardAccessService();
 
         TypeOptions =
         [
@@ -81,13 +86,13 @@ public sealed class MainViewModel : ObservableObject
         _textOption = TypeOptions.Single(option => option.Type == QrPayloadType.Text);
         _selectedTypeOption = _autoOption;
 
-        CopySourceCommand = new RelayCommand(CopySource, () => !string.IsNullOrEmpty(SourceText));
-        CopyPayloadCommand = new RelayCommand(CopyPayload, () => !string.IsNullOrEmpty(Payload));
-        PasteSourceCommand = new RelayCommand(PasteSource, CanPasteText);
-        PastePayloadCommand = new RelayCommand(PastePayload, CanPasteText);
-        CopyPngCommand = new RelayCommand(CopyPng, () => CurrentPngBytes.Length > 0);
+        CopySourceCommand = new AsyncRelayCommand(CopySourceAsync, () => !string.IsNullOrEmpty(SourceText));
+        CopyPayloadCommand = new AsyncRelayCommand(CopyPayloadAsync, () => !string.IsNullOrEmpty(Payload));
+        PasteSourceCommand = new AsyncRelayCommand(PasteSourceAsync, CanPasteText);
+        PastePayloadCommand = new AsyncRelayCommand(PastePayloadAsync, CanPasteText);
+        CopyPngCommand = new AsyncRelayCommand(CopyPngAsync, () => CurrentPngBytes.Length > 0);
         SavePngCommand = new RelayCommand(SavePng, () => CurrentPngBytes.Length > 0);
-        SaveSvgCommand = new RelayCommand(SaveSvg, () => !string.IsNullOrWhiteSpace(Payload));
+        SaveSvgCommand = new RelayCommand(SaveSvg, () => CurrentPngBytes.Length > 0);
         ReturnAutoCommand = new RelayCommand(ReturnAuto);
         UseAsTextCommand = new RelayCommand(UseSourceAsText, () => !string.IsNullOrWhiteSpace(SourceText));
         RepeatDetectionCommand = new RelayCommand(ReturnAuto, () => !string.IsNullOrWhiteSpace(SourceText));
@@ -99,7 +104,7 @@ public sealed class MainViewModel : ObservableObject
         SetSelectedTypeCommand = new RelayCommand(SetSelectedType);
         OpenQrZoomCommand = new RelayCommand(OpenQrZoom, () => QrImage is not null);
         CloseQrZoomCommand = new RelayCommand(CloseQrZoom);
-        MarkCurrentQrPrivateCommand = new RelayCommand(MarkCurrentQrPrivate, () => !string.IsNullOrWhiteSpace(Payload));
+        MarkCurrentQrPrivateCommand = new AsyncRelayCommand(MarkCurrentQrPrivateAsync, () => !string.IsNullOrWhiteSpace(Payload));
 
         StatusMessage = "Введите текст или нажмите Ctrl+Shift+Q.";
         RaiseCommandStates();
@@ -302,11 +307,11 @@ public sealed class MainViewModel : ObservableObject
         }
     }
 
-    public RelayCommand CopySourceCommand { get; }
-    public RelayCommand CopyPayloadCommand { get; }
-    public RelayCommand PasteSourceCommand { get; }
-    public RelayCommand PastePayloadCommand { get; }
-    public RelayCommand CopyPngCommand { get; }
+    public AsyncRelayCommand CopySourceCommand { get; }
+    public AsyncRelayCommand CopyPayloadCommand { get; }
+    public AsyncRelayCommand PasteSourceCommand { get; }
+    public AsyncRelayCommand PastePayloadCommand { get; }
+    public AsyncRelayCommand CopyPngCommand { get; }
     public RelayCommand SavePngCommand { get; }
     public RelayCommand SaveSvgCommand { get; }
     public RelayCommand ReturnAutoCommand { get; }
@@ -320,7 +325,9 @@ public sealed class MainViewModel : ObservableObject
     public RelayCommand SetSelectedTypeCommand { get; }
     public RelayCommand OpenQrZoomCommand { get; }
     public RelayCommand CloseQrZoomCommand { get; }
-    public RelayCommand MarkCurrentQrPrivateCommand { get; }
+    public AsyncRelayCommand MarkCurrentQrPrivateCommand { get; }
+
+    internal Task PendingHistorySaveTask => _pendingHistorySave;
 
     public void ApplySourceText(string text)
     {
@@ -414,10 +421,25 @@ public sealed class MainViewModel : ObservableObject
                 Type = type,
                 SourceText = SourceText
             });
+            var payloadChanged = !string.Equals(Payload, payload, StringComparison.Ordinal);
             SetPayloadFromBuilder(payload);
-            StatusMessage = string.IsNullOrWhiteSpace(SourceText)
-                ? "Введите текст или нажмите Ctrl+Shift+Q."
-                : "QR обновлен.";
+            if (!payloadChanged)
+            {
+                RegenerateQr();
+            }
+
+            if (string.IsNullOrWhiteSpace(SourceText))
+            {
+                StatusMessage = "Введите текст или нажмите Ctrl+Shift+Q.";
+            }
+            else if (string.IsNullOrWhiteSpace(payload))
+            {
+                StatusMessage = "Payload пустой.";
+            }
+            else if (QrImage is not null)
+            {
+                StatusMessage = "QR обновлен.";
+            }
         }
         catch (Exception ex)
         {
@@ -440,6 +462,7 @@ public sealed class MainViewModel : ObservableObject
 
     private void RegenerateQr()
     {
+        CancelPendingHistorySave();
         Readability = _readabilityService.GetReadability(Payload);
 
         if (string.IsNullOrWhiteSpace(Payload))
@@ -470,7 +493,14 @@ public sealed class MainViewModel : ObservableObject
             }
             else
             {
-                ScheduleHistorySave();
+                ScheduleHistorySave(new HistorySnapshot(
+                    GetHistoryType(),
+                    SourceText,
+                    Payload,
+                    _settings.SaveHistory,
+                    _settings.DoNotSaveSensitiveData,
+                    _settings.DoNotSaveWifiPasswords,
+                    _settings.MaxHistoryItems));
             }
         }
         catch (Exception ex)
@@ -481,26 +511,39 @@ public sealed class MainViewModel : ObservableObject
         }
     }
 
-    private async Task SaveHistorySnapshotAsync()
+    private async Task SaveHistorySnapshotAsync(
+        HistorySnapshot snapshot,
+        long historyVersion,
+        CancellationToken cancellationToken)
     {
-        if (!_settings.SaveHistory || string.IsNullOrWhiteSpace(Payload) || IsCurrentQrPrivate)
+        if (historyVersion != Volatile.Read(ref _historyVersion) || cancellationToken.IsCancellationRequested)
         {
             return;
         }
 
-        var type = SelectedTypeOption.Type == QrPayloadType.Auto ? QrPayloadType.Text : SelectedTypeOption.Type;
-        var historySource = SourceText;
-        var historyPayload = Payload;
+        if (!snapshot.SaveHistory || string.IsNullOrWhiteSpace(snapshot.Payload) ||
+            string.Equals(snapshot.Payload, _privateHistoryPayload, StringComparison.Ordinal))
+        {
+            return;
+        }
+
+        var type = snapshot.Type;
+        var historySource = snapshot.SourceText;
+        var historyPayload = snapshot.Payload;
         var sensitive = _sensitiveDataDetector.IsSensitive(type, historySource, historyPayload);
-        if (sensitive && _settings.DoNotSaveSensitiveData)
+        if (sensitive && snapshot.DoNotSaveSensitiveData)
         {
             return;
         }
 
         if (type == QrPayloadType.Wifi &&
-            _settings.DoNotSaveWifiPasswords &&
-            TryMaskWifiPassword(historyPayload, out var maskedPayload))
+            snapshot.DoNotSaveWifiPasswords)
         {
+            if (!TryMaskWifiPassword(historyPayload, out var maskedPayload))
+            {
+                return;
+            }
+
             historyPayload = maskedPayload;
             historySource = string.Empty;
             sensitive = true;
@@ -515,7 +558,7 @@ public sealed class MainViewModel : ObservableObject
                 SourceText = historySource,
                 Payload = historyPayload,
                 IsSensitive = sensitive
-            }, _settings.MaxHistoryItems).ConfigureAwait(false);
+            }, snapshot.MaxHistoryItems, cancellationToken).ConfigureAwait(false);
         }
         catch
         {
@@ -523,31 +566,47 @@ public sealed class MainViewModel : ObservableObject
         }
     }
 
-    private void ScheduleHistorySave()
+    private void ScheduleHistorySave(HistorySnapshot snapshot)
     {
         CancelPendingHistorySave();
         _historyDebounce = new CancellationTokenSource();
         var token = _historyDebounce.Token;
+        var historyVersion = Volatile.Read(ref _historyVersion);
 
-        _ = Task.Run(async () =>
+        _pendingHistorySave = Task.Run(async () =>
         {
             try
             {
                 await Task.Delay(600, token).ConfigureAwait(false);
-                await SaveHistorySnapshotAsync().ConfigureAwait(false);
+                await SaveHistorySnapshotAsync(snapshot, historyVersion, token).ConfigureAwait(false);
             }
             catch (OperationCanceledException)
             {
             }
-        }, token);
+        });
     }
 
     private void CancelPendingHistorySave()
     {
-        _historyDebounce?.Cancel();
-        _historyDebounce?.Dispose();
-        _historyDebounce = null;
+        Interlocked.Increment(ref _historyVersion);
+        var pending = Interlocked.Exchange(ref _historyDebounce, null);
+        pending?.Cancel();
+        pending?.Dispose();
     }
+
+    private QrPayloadType GetHistoryType()
+    {
+        return SelectedTypeOption.Type == QrPayloadType.Auto ? QrPayloadType.Text : SelectedTypeOption.Type;
+    }
+
+    private sealed record HistorySnapshot(
+        QrPayloadType Type,
+        string SourceText,
+        string Payload,
+        bool SaveHistory,
+        bool DoNotSaveSensitiveData,
+        bool DoNotSaveWifiPasswords,
+        int MaxHistoryItems);
 
     private static string BuildDisplayName(QrPayloadType type, string source)
     {
@@ -564,14 +623,14 @@ public sealed class MainViewModel : ObservableObject
     {
         maskedPayload = payload;
         const string passwordPrefix = ";P:";
-        var start = payload.IndexOf(passwordPrefix, StringComparison.Ordinal);
+        var start = payload.IndexOf(passwordPrefix, StringComparison.OrdinalIgnoreCase);
         if (start < 0)
         {
             return false;
         }
 
         start += passwordPrefix.Length;
-        var end = payload.IndexOf(';', start);
+        var end = FindUnescapedSemicolon(payload, start);
         if (end < 0 || end == start)
         {
             return false;
@@ -579,6 +638,33 @@ public sealed class MainViewModel : ObservableObject
 
         maskedPayload = payload[..start] + "******" + payload[end..];
         return true;
+    }
+
+    private static int FindUnescapedSemicolon(string payload, int start)
+    {
+        var escaped = false;
+        for (var index = start; index < payload.Length; index++)
+        {
+            var character = payload[index];
+            if (escaped)
+            {
+                escaped = false;
+                continue;
+            }
+
+            if (character == '\\')
+            {
+                escaped = true;
+                continue;
+            }
+
+            if (character == ';')
+            {
+                return index;
+            }
+        }
+
+        return -1;
     }
 
     private static BitmapSource CreateBitmap(byte[] bytes)
@@ -593,55 +679,67 @@ public sealed class MainViewModel : ObservableObject
         return image;
     }
 
-    private void CopySource()
+    private async Task CopySourceAsync()
     {
-        Clipboard.SetText(SourceText);
-        StatusMessage = "Исходный текст скопирован.";
+        var result = await _clipboardAccess.TrySetTextAsync(SourceText).ConfigureAwait(true);
+        StatusMessage = result.Succeeded ? "Исходный текст скопирован." : result.ErrorMessage!;
     }
 
-    private void CopyPayload()
+    private async Task CopyPayloadAsync()
     {
-        Clipboard.SetText(Payload);
-        StatusMessage = "Payload скопирован.";
+        var result = await _clipboardAccess.TrySetTextAsync(Payload).ConfigureAwait(true);
+        StatusMessage = result.Succeeded ? "Payload скопирован." : result.ErrorMessage!;
     }
 
-    private void PasteSource()
+    private async Task PasteSourceAsync()
     {
-        var text = GetClipboardText();
-        if (text is null)
+        var result = await _clipboardAccess.TryGetTextAsync().ConfigureAwait(true);
+        if (!result.Succeeded)
+        {
+            StatusMessage = result.ErrorMessage!;
+            return;
+        }
+
+        if (result.Value is null)
         {
             return;
         }
 
-        SourceText = text;
+        SourceText = result.Value;
         StatusMessage = "Исходный текст заменен из буфера обмена.";
     }
 
-    private void PastePayload()
+    private async Task PastePayloadAsync()
     {
-        var text = GetClipboardText();
-        if (text is null)
+        var result = await _clipboardAccess.TryGetTextAsync().ConfigureAwait(true);
+        if (!result.Succeeded)
+        {
+            StatusMessage = result.ErrorMessage!;
+            return;
+        }
+
+        if (result.Value is null)
         {
             return;
         }
 
-        PayloadDraft = text;
-        Payload = text;
+        PayloadDraft = result.Value;
+        Payload = result.Value;
         PayloadOverridden = true;
         IsManualType = true;
         TypeBadge = "Вручную";
         StatusMessage = "Payload заменен из буфера обмена.";
     }
 
-    private void CopyPng()
+    private async Task CopyPngAsync()
     {
         if (QrImage is null)
         {
             return;
         }
 
-        Clipboard.SetImage(QrImage);
-        StatusMessage = "PNG скопирован в буфер обмена.";
+        var result = await _clipboardAccess.TrySetImageAsync(QrImage).ConfigureAwait(true);
+        StatusMessage = result.Succeeded ? "PNG скопирован в буфер обмена." : result.ErrorMessage!;
     }
 
     private void SavePng()
@@ -664,9 +762,16 @@ public sealed class MainViewModel : ObservableObject
             return;
         }
 
-        var svg = _qrGenerator.GenerateSvg(Payload, _settings.ErrorCorrectionLevel);
-        TryWriteSvg(path, svg, out var statusMessage);
-        StatusMessage = statusMessage;
+        try
+        {
+            var svg = _qrGenerator.GenerateSvg(Payload, _settings.ErrorCorrectionLevel);
+            TryWriteSvg(path, svg, out var statusMessage);
+            StatusMessage = statusMessage;
+        }
+        catch (Exception ex)
+        {
+            StatusMessage = "Не удалось создать SVG: " + ex.Message;
+        }
     }
 
     internal static bool TryWritePng(string path, byte[] pngBytes, out string statusMessage)
@@ -801,18 +906,29 @@ public sealed class MainViewModel : ObservableObject
         IsQrZoomOpen = false;
     }
 
-    private void MarkCurrentQrPrivate()
+    private async Task MarkCurrentQrPrivateAsync()
     {
         if (string.IsNullOrWhiteSpace(Payload))
         {
             return;
         }
 
-        _privateHistoryPayload = Payload;
+        var payload = Payload;
+        var type = GetHistoryType();
+        _privateHistoryPayload = payload;
         CancelPendingHistorySave();
         OnPropertyChanged(nameof(IsCurrentQrPrivate));
-        StatusMessage = "Этот QR не будет сохранен в историю.";
         RaiseCommandStates();
+
+        try
+        {
+            await _historyRepository.DeleteMatchingAsync(type, payload).ConfigureAwait(true);
+            StatusMessage = "Этот QR не будет сохранен в историю.";
+        }
+        catch (Exception ex)
+        {
+            StatusMessage = "Не удалось удалить QR из истории: " + ex.Message;
+        }
     }
 
     private void RaiseCommandStates()

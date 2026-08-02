@@ -1,4 +1,5 @@
 using System.Windows;
+using System.IO;
 using System.Windows.Controls;
 using System.Windows.Data;
 using System.Windows.Input;
@@ -193,8 +194,24 @@ public partial class SettingsWindow : Window
             return;
         }
 
-        await _historyRepository.ClearAsync().ConfigureAwait(true);
-        StatusText.Text = "История очищена.";
+        await ClearHistoryAsync().ConfigureAwait(true);
+    }
+
+    private async Task ClearHistoryAsync()
+    {
+        try
+        {
+            await _historyRepository.ClearAsync().ConfigureAwait(true);
+            StatusText.Text = "История очищена.";
+        }
+        catch (IOException ex)
+        {
+            StatusText.Text = "Не удалось очистить историю: " + ex.Message;
+        }
+        catch (UnauthorizedAccessException ex)
+        {
+            StatusText.Text = "Не удалось очистить историю: " + ex.Message;
+        }
     }
 
     private void ShowValidation(string message)

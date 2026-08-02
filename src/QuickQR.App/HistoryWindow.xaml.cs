@@ -1,4 +1,5 @@
 using System.Collections.ObjectModel;
+using System.IO;
 using System.Windows;
 using System.Windows.Input;
 using QuickQR.Core.Models;
@@ -24,13 +25,7 @@ public partial class HistoryWindow : Window
     private async void HistoryWindow_Loaded(object sender, RoutedEventArgs e)
     {
         UpdateMaximizeGlyph();
-
-        var items = await _repository.LoadAsync().ConfigureAwait(true);
-        _items.Clear();
-        foreach (var item in items)
-        {
-            _items.Add(item);
-        }
+        await LoadHistoryAsync().ConfigureAwait(true);
     }
 
     private void UseButton_Click(object sender, RoutedEventArgs e)
@@ -52,8 +47,7 @@ public partial class HistoryWindow : Window
             return;
         }
 
-        await _repository.ClearAsync().ConfigureAwait(true);
-        _items.Clear();
+        await ClearHistoryAsync().ConfigureAwait(true);
     }
 
     private async void DeleteButton_Click(object sender, RoutedEventArgs e)
@@ -69,8 +63,62 @@ public partial class HistoryWindow : Window
             return;
         }
 
-        await _repository.DeleteAsync(item.Id).ConfigureAwait(true);
-        _items.Remove(item);
+        await DeleteHistoryItemAsync(item).ConfigureAwait(true);
+    }
+
+    private async Task LoadHistoryAsync()
+    {
+        try
+        {
+            var items = await _repository.LoadAsync().ConfigureAwait(true);
+            _items.Clear();
+            foreach (var item in items)
+            {
+                _items.Add(item);
+            }
+        }
+        catch (IOException ex)
+        {
+            System.Windows.MessageBox.Show(this, ex.Message, "QuickQR", MessageBoxButton.OK, MessageBoxImage.Warning);
+        }
+        catch (UnauthorizedAccessException ex)
+        {
+            System.Windows.MessageBox.Show(this, ex.Message, "QuickQR", MessageBoxButton.OK, MessageBoxImage.Warning);
+        }
+    }
+
+    private async Task ClearHistoryAsync()
+    {
+        try
+        {
+            await _repository.ClearAsync().ConfigureAwait(true);
+            _items.Clear();
+        }
+        catch (IOException ex)
+        {
+            System.Windows.MessageBox.Show(this, ex.Message, "QuickQR", MessageBoxButton.OK, MessageBoxImage.Warning);
+        }
+        catch (UnauthorizedAccessException ex)
+        {
+            System.Windows.MessageBox.Show(this, ex.Message, "QuickQR", MessageBoxButton.OK, MessageBoxImage.Warning);
+        }
+    }
+
+    private async Task DeleteHistoryItemAsync(QrHistoryItem item)
+    {
+        try
+        {
+            await _repository.DeleteAsync(item.Id).ConfigureAwait(true);
+            _items.Remove(item);
+        }
+        catch (IOException ex)
+        {
+            System.Windows.MessageBox.Show(this, ex.Message, "QuickQR", MessageBoxButton.OK, MessageBoxImage.Warning);
+        }
+        catch (UnauthorizedAccessException ex)
+        {
+            System.Windows.MessageBox.Show(this, ex.Message, "QuickQR", MessageBoxButton.OK, MessageBoxImage.Warning);
+        }
     }
 
     private void CloseButton_Click(object sender, RoutedEventArgs e)
