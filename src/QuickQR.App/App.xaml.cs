@@ -22,6 +22,7 @@ public partial class App : System.Windows.Application
     private HotkeyService? _hotkeyService;
     private TrayService? _trayService;
     private TextCaptureService? _textCaptureService;
+    private readonly CaptureGate _captureGate = new();
     private readonly StartupRegistrationService _startupRegistrationService = new();
     private readonly ThemeService _themeService = new();
     private Mutex? _singleInstanceMutex;
@@ -134,7 +135,7 @@ public partial class App : System.Windows.Application
         {
             if (!TryRegisterHotkey(Settings.Hotkey, out var hotkeyError))
             {
-                CopySettings(previousSettings, Settings);
+                SettingsFailureRecovery.RestorePreviousHotkey(previousSettings, Settings);
                 _themeService.Apply(Settings.Theme);
                 ApplyMainWindowSettings();
                 TryApplyStartupRegistration();
@@ -195,27 +196,17 @@ public partial class App : System.Windows.Application
         }
     }
 
-    private static void CopySettings(AppSettings source, AppSettings target)
-    {
-        target.Hotkey = source.Hotkey;
-        target.StartWithWindows = source.StartWithWindows;
-        target.AlwaysOnTop = source.AlwaysOnTop;
-        target.RestoreClipboardAfterCapture = source.RestoreClipboardAfterCapture;
-        target.SaveHistory = source.SaveHistory;
-        target.MaxHistoryItems = source.MaxHistoryItems;
-        target.DoNotSaveSensitiveData = source.DoNotSaveSensitiveData;
-        target.DoNotSaveWifiPasswords = source.DoNotSaveWifiPasswords;
-        target.Theme = source.Theme;
-        target.Language = source.Language;
-        target.ErrorCorrectionLevel = source.ErrorCorrectionLevel;
-        target.QrZoomSize = source.QrZoomSize;
-        target.DefaultTypeWhenUnsure = source.DefaultTypeWhenUnsure;
-    }
-
     private async Task CaptureAndShowAsync()
     {
         if (_textCaptureService is null || MainWindow is null)
         {
+            return;
+        }
+
+        if (!_captureGate.TryEnter())
+        {
+            MainViewModel.StatusMessage = "Захват уже выполняется.";
+            ShowMainWindow();
             return;
         }
 
@@ -243,6 +234,10 @@ public partial class App : System.Windows.Application
         {
             MainViewModel.StatusMessage = ex.Message;
             ShowMainWindow();
+        }
+        finally
+        {
+            _captureGate.Exit();
         }
     }
 
