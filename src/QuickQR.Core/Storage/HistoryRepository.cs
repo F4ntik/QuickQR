@@ -42,7 +42,7 @@ public sealed class HistoryRepository
 
     public async Task DeleteAsync(Guid id, CancellationToken cancellationToken = default)
     {
-        await _storage.UpdateAsync(
+        await _storage.UpdateWithoutBackupAsync(
             _paths.HistoryPath,
             new List<QrHistoryItem>(),
             items =>
@@ -53,8 +53,24 @@ public sealed class HistoryRepository
             cancellationToken).ConfigureAwait(false);
     }
 
+    public async Task DeleteMatchingAsync(
+        QrPayloadType type,
+        string payload,
+        CancellationToken cancellationToken = default)
+    {
+        await _storage.UpdateWithoutBackupAsync(
+            _paths.HistoryPath,
+            new List<QrHistoryItem>(),
+            items =>
+            {
+                items.RemoveAll(item => item.Type == type && item.Payload == payload);
+                return items;
+            },
+            cancellationToken).ConfigureAwait(false);
+    }
+
     public Task ClearAsync(CancellationToken cancellationToken = default)
     {
-        return SaveAsync(new List<QrHistoryItem>(), cancellationToken);
+        return _storage.SaveWithoutBackupAsync(_paths.HistoryPath, new List<QrHistoryItem>(), cancellationToken);
     }
 }

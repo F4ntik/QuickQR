@@ -42,6 +42,20 @@ public sealed class JsonStorageService
         }
     }
 
+    public async Task SaveWithoutBackupAsync<T>(string path, T value, CancellationToken cancellationToken = default)
+    {
+        var fileLock = GetFileLock(path);
+        await fileLock.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            await SaveUnlockedAsync(path, value, cancellationToken, createBackup: false).ConfigureAwait(false);
+        }
+        finally
+        {
+            fileLock.Release();
+        }
+    }
+
     public async Task<T> UpdateAsync<T>(
         string path,
         T fallback,
@@ -65,17 +79,38 @@ public sealed class JsonStorageService
         }
     }
 
+    public async Task<T> UpdateWithoutBackupAsync<T>(
+        string path,
+        T fallback,
+        Func<T, T> update,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(update);
+
+        var fileLock = GetFileLock(path);
+        await fileLock.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            var current = await LoadUnlockedAsync(path, fallback, cancellationToken).ConfigureAwait(false);
+            var updated = update(current);
+            await SaveUnlockedAsync(path, updated, cancellationToken, createBackup: false).ConfigureAwait(false);
+            return updated;
+        }
+        finally
+        {
+            fileLock.Release();
+        }
+    }
+
     private async Task<T> LoadUnlockedAsync<T>(string path, T fallback, CancellationToken cancellationToken)
     {
-        if (!File.Exists(path))
+        if (File.Exists(path))
         {
-            return fallback;
-        }
-
-        var primary = await TryLoadFileAsync(path, fallback, cancellationToken).ConfigureAwait(false);
-        if (primary.Loaded)
-        {
-            return primary.Value;
+            var primary = await TryLoadFileAsync(path, fallback, cancellationToken).ConfigureAwait(false);
+            if (primary.Loaded)
+            {
+                return primary.Value;
+            }
         }
 
         var backupPath = GetBackupPath(path);
@@ -84,6 +119,7 @@ public sealed class JsonStorageService
             var backup = await TryLoadFileAsync(backupPath, fallback, cancellationToken).ConfigureAwait(false);
             if (backup.Loaded)
             {
+                await TryRestorePrimaryFromBackupAsync(path, backup.Value, cancellationToken).ConfigureAwait(false);
                 return backup.Value;
             }
         }
@@ -91,7 +127,31 @@ public sealed class JsonStorageService
         return fallback;
     }
 
-    private async Task SaveUnlockedAsync<T>(string path, T value, CancellationToken cancellationToken)
+    private async Task TryRestorePrimaryFromBackupAsync<T>(string path, T value, CancellationToken cancellationToken)
+    {
+        try
+        {
+            await SaveUnlockedAsync(path, value, cancellationToken, createBackup: false).ConfigureAwait(false);
+        }
+        catch (IOException)
+        {
+            // The valid backup value is still returned to the caller.
+        }
+        catch (UnauthorizedAccessException)
+        {
+            // The valid backup value is still returned to the caller.
+        }
+        catch (System.Security.SecurityException)
+        {
+            // The valid backup value is still returned to the caller.
+        }
+    }
+
+    private async Task SaveUnlockedAsync<T>(
+        string path,
+        T value,
+        CancellationToken cancellationToken,
+        bool createBackup = true)
     {
         var directory = Path.GetDirectoryName(path);
         if (!string.IsNullOrWhiteSpace(directory))
@@ -119,11 +179,24 @@ public sealed class JsonStorageService
 
             if (File.Exists(path))
             {
-                File.Replace(tempPath, path, GetBackupPath(path), ignoreMetadataErrors: true);
+                File.Replace(
+                    tempPath,
+                    path,
+                    createBackup ? GetBackupPath(path) : null,
+                    ignoreMetadataErrors: true);
             }
             else
             {
                 File.Move(tempPath, path);
+            }
+
+            if (!createBackup)
+            {
+                var backupPath = GetBackupPath(path);
+                if (File.Exists(backupPath))
+                {
+                    File.Delete(backupPath);
+                }
             }
         }
         finally
