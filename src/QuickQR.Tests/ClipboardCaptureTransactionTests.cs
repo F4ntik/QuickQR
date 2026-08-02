@@ -252,6 +252,73 @@ public sealed class ClipboardCaptureTransactionTests
         Assert.Equal("newer writer value", clipboard.Value);
     }
 
+    [Fact]
+    public async Task Retry_marker_write_that_throws_still_restores_owned_clipboard()
+    {
+        var clipboard = new FakeClipboard("original");
+        var currentSequence = 0u;
+        var ownedSequence = 0u;
+        var ownedText = string.Empty;
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            ClipboardCaptureTransaction.ExecuteAsync(
+                restoreClipboard: false,
+                snapshotAsync: _ => Task.FromResult(ClipboardSnapshot.DataObject(clipboard.Value!)),
+                setMarkerAsync: (marker, token) => TextCaptureService.SetClipboardMarkerWithOwnershipAsync(
+                    marker,
+                    (value, _) =>
+                    {
+                        clipboard.Value = value;
+                        currentSequence++;
+                        return Task.CompletedTask;
+                    },
+                    () => currentSequence,
+                    (value, sequence) =>
+                    {
+                        ownedText = value;
+                        ownedSequence = sequence;
+                    },
+                    token),
+                restoreAsync: (value, token) =>
+                {
+                    Assert.False(token.IsCancellationRequested);
+                    clipboard.Value = (string)value;
+                    return Task.CompletedTask;
+                },
+                clearAsync: token =>
+                {
+                    Assert.False(token.IsCancellationRequested);
+                    clipboard.Value = null;
+                    return Task.CompletedTask;
+                },
+                isClipboardOwnedAsync: (_, _) => Task.FromResult(
+                    currentSequence == ownedSequence &&
+                    string.Equals(clipboard.Value, ownedText, StringComparison.Ordinal)),
+                captureAsync: async (_, token) =>
+                {
+                    await TextCaptureService.SetClipboardMarkerWithOwnershipAsync(
+                        "retry-marker",
+                        (value, _) =>
+                        {
+                            clipboard.Value = value;
+                            currentSequence++;
+                            return Task.FromException(new InvalidOperationException("retry write failed"));
+                        },
+                        () => currentSequence,
+                        (value, sequence) =>
+                        {
+                            ownedText = value;
+                            ownedSequence = sequence;
+                        },
+                        token);
+                    return string.Empty;
+                },
+                isSuccessful: text => !string.IsNullOrWhiteSpace(text),
+                markerFactory: () => "marker"));
+
+        Assert.Equal("original", clipboard.Value);
+    }
+
     private sealed class FakeClipboard(string? value = null)
     {
         public string? Value { get; set; } = value;

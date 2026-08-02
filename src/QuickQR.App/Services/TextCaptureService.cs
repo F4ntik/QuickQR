@@ -325,9 +325,16 @@ public sealed class TextCaptureService
                 }
                 else
                 {
-                    await SetClipboardTextWithRetryAsync(marker, cancellationToken).ConfigureAwait(true);
-                    markerSequenceNumber = GetClipboardSequenceNumber();
-                    onClipboardStateChanged?.Invoke(marker, markerSequenceNumber);
+                    await SetClipboardMarkerWithOwnershipAsync(
+                        marker,
+                        SetClipboardTextWithRetryAsync,
+                        GetClipboardSequenceNumber,
+                        (text, sequence) =>
+                        {
+                            markerSequenceNumber = sequence;
+                            onClipboardStateChanged?.Invoke(text, sequence);
+                        },
+                        cancellationToken).ConfigureAwait(true);
                 }
 
                 await FocusCaptureTargetAsync(foregroundWindow, cancellationToken).ConfigureAwait(true);
@@ -576,6 +583,23 @@ public sealed class TextCaptureService
     private static async Task SetClipboardTextWithRetryAsync(string text, CancellationToken cancellationToken)
     {
         await RetryClipboardActionAsync(() => Clipboard.SetText(text), cancellationToken).ConfigureAwait(true);
+    }
+
+    internal static async Task SetClipboardMarkerWithOwnershipAsync(
+        string marker,
+        Func<string, CancellationToken, Task> setMarkerAsync,
+        Func<uint> getClipboardSequenceNumber,
+        Action<string, uint> onClipboardStateChanged,
+        CancellationToken cancellationToken)
+    {
+        try
+        {
+            await setMarkerAsync(marker, cancellationToken).ConfigureAwait(true);
+        }
+        finally
+        {
+            onClipboardStateChanged(marker, getClipboardSequenceNumber());
+        }
     }
 
     private static async Task SetClipboardDataObjectWithRetryAsync(IDataObject dataObject, CancellationToken cancellationToken)
